@@ -1,0 +1,175 @@
+use crate::media::MediaFrame;
+use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions};
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::SystemTime;
+
+struct CachedImage {
+    texture: TextureHandle,
+    modified: Option<SystemTime>,
+}
+
+pub struct ImageStore {
+    cache: HashMap<String, CachedImage>,
+    pub logo: Option<TextureHandle>,
+    pub custom_logo: Option<TextureHandle>,
+    custom_logo_path: Option<String>,
+    custom_logo_modified: Option<SystemTime>,
+}
+
+impl ImageStore {
+    pub fn new(ctx: &egui::Context) -> Self {
+        let logo = load_embedded_texture(ctx, include_bytes!("../assets/logo.png"), "app-logo");
+        Self {
+            cache: HashMap::new(),
+            logo,
+            custom_logo: None,
+            custom_logo_path: None,
+            custom_logo_modified: None,
+        }
+    }
+
+    pub fn texture(&mut self, ctx: &egui::Context, path: &str) -> Option<TextureHandle> {
+        if path.trim().is_empty() {
+            return None;
+        }
+        let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+        if let Some(cached) = self.cache.get(path) {
+            if cached.modified == modified {
+                return Some(cached.texture.clone());
+            }
+        }
+        let Ok(image) = image::open(path) else {
+            return None;
+        };
+        let texture = upload_image(ctx, image, &format!("img:{path}"));
+        self.cache.insert(
+            path.to_string(),
+            CachedImage {
+                texture: texture.clone(),
+                modified,
+            },
+        );
+        Some(texture)
+    }
+
+    pub fn custom_logo(
+        &mut self,
+        ctx: &egui::Context,
+        path: Option<&str>,
+    ) -> Option<TextureHandle> {
+        let path = path.filter(|p| !p.trim().is_empty())?;
+        let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+        if self.custom_logo_path.as_deref() == Some(path)
+            && self.custom_logo_modified == modified
+            && self.custom_logo.is_some()
+        {
+            return self.custom_logo.clone();
+        }
+        let image = image::open(path).ok()?;
+        let texture = upload_image(ctx, image, &format!("logo:{path}"));
+        self.custom_logo_path = Some(path.to_string());
+        self.custom_logo_modified = modified;
+        self.custom_logo = Some(texture.clone());
+        Some(texture)
+    }
+}
+
+fn load_embedded_texture(ctx: &egui::Context, bytes: &[u8], name: &str) -> Option<TextureHandle> {
+    let image = image::load_from_memory(bytes).ok()?;
+    Some(upload_image(ctx, image, name))
+}
+
+fn upload_image(ctx: &egui::Context, image: image::DynamicImage, name: &str) -> TextureHandle {
+    let image = cap_dimensions(image, 4096);
+    let rgba = image.to_rgba8();
+    let size = [rgba.width() as usize, rgba.height() as usize];
+    let color = ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+    ctx.load_texture(name, color, TextureOptions::LINEAR)
+}
+
+fn cap_dimensions(image: image::DynamicImage, max: u32) -> image::DynamicImage {
+    let (w, h) = (image.width(), image.height());
+    if w <= max && h <= max {
+        return image;
+    }
+    let scale = max as f32 / w.max(h) as f32;
+    image.resize(
+        (w as f32 * scale).round().max(1.0) as u32,
+        (h as f32 * scale).round().max(1.0) as u32,
+        image::imageops::FilterType::Lanczos3,
+    )
+}
+
+#[derive(Default)]
+pub struct VideoTexture {
+    pub handle: Option<TextureHandle>,
+    pub frame: Option<Arc<MediaFrame>>,
+    pub seq: u64,
+}
+
+impl VideoTexture {
+    pub fn sync(&mut self, ctx: &egui::Context, frame: Option<Arc<MediaFrame>>, seq: u64) {
+        if seq == 0 || seq == self.seq || frame.is_none() {
+            return;
+        }
+        let frame = frame.expect("checked above");
+        let size = [frame.width, frame.height];
+        let color = ColorImage::from_rgba_unmultiplied(size, &frame.rgba);
+        match &mut self.handle {
+            Some(handle) => handle.set(color, TextureOptions::LINEAR),
+            None => {
+                self.handle = Some(ctx.load_texture(
+                    format!("video-frame-{}", self as *const _ as usize),
+                    color,
+                    TextureOptions::LINEAR,
+                ))
+            }
+        }
+        self.frame = Some(frame);
+        self.seq = seq;
+    }
+
+    pub fn clear(&mut self) {
+        self.handle = None;
+        self.frame = None;
+        self.seq = 0;
+    }
+}
+
+pub fn fit_rect(rect: egui::Rect, source: [f32; 2], fit: &str) -> egui::Rect {
+    if source[0] <= 0.0 || source[1] <= 0.0 {
+        return rect;
+    }
+    let target_ratio = rect.width() / rect.height().max(1.0);
+    let source_ratio = source[0] / source[1];
+    let mut w = rect.width();
+    let mut h = rect.height();
+    match fit {
+        "cover" => {
+            if source_ratio > target_ratio {
+                h = rect.height();
+                w = h * source_ratio;
+            } else {
+                w = rect.width();
+                h = w / source_ratio;
+            }
+        }
+        "contain" => {
+            if source_ratio > target_ratio {
+                w = rect.width();
+                h = w / source_ratio;
+            } else {
+                h = rect.height();
+                w = h * source_ratio;
+            }
+        }
+        _ => {}
+    }
+    egui::Rect::from_center_size(rect.center(), egui::vec2(w, h))
+}
+
+pub fn texture_size(handle: &TextureHandle) -> [f32; 2] {
+    let size = handle.size_vec2();
+    [size.x.max(1.0), size.y.max(1.0)]
+}

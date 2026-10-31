@@ -1,0 +1,2942 @@
+use crate::assets::{ImageStore, VideoTexture};
+use crate::media::{MediaEvent, MediaPlayer, PlayerStatus};
+use crate::platform;
+use crate::theme::{self, Palette, Theme};
+use crate::workspace;
+use eframe::egui;
+use std::time::{Duration, Instant};
+use worship_core::easyworship::{EasyWorshipLibrary, EasyWorshipSchedule};
+use worship_core::models::*;
+use worship_core::paths::DataPaths;
+use worship_core::presentation::{ControlSnapshot, OutputMode, PresentedView};
+use worship_core::scripture::{BibleMetadata, EwbPreview};
+use worship_core::service::WorshipService;
+use worship_core::settings::AppSettings;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ResourceTab {
+    Songs,
+    Scriptures,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LiveBrowserTab {
+    Media,
+    Backgrounds,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ToastKind {
+    Info,
+    Success,
+    Error,
+}
+
+pub struct Toast {
+    pub text: String,
+    pub kind: ToastKind,
+    pub until: Instant,
+}
+
+pub struct NewScheduleForm {
+    pub title: String,
+    pub service_date: String,
+    pub operator: String,
+    pub notes: String,
+}
+
+pub struct SettingsDraft {
+    pub settings: AppSettings,
+    pub logo_path: String,
+}
+
+pub struct SongEditorForm {
+    pub editing_id: Option<String>,
+    pub title: String,
+    pub alt_title: String,
+    pub author: String,
+    pub copyright: String,
+    pub ccli_license: String,
+    pub ccli_song_no: String,
+    pub song_number: String,
+    pub notes: String,
+    pub favorite: bool,
+    pub lyrics: String,
+    pub style: TextStyle,
+    pub existing_slide_styles: Vec<TextStyleOverride>,
+    pub allow_duplicate: bool,
+    pub error: Option<String>,
+}
+
+impl SongEditorForm {
+    pub fn new(settings: &AppSettings) -> Self {
+        Self {
+            editing_id: None,
+            title: String::new(),
+            alt_title: String::new(),
+            author: String::new(),
+            copyright: String::new(),
+            ccli_license: String::new(),
+            ccli_song_no: String::new(),
+            song_number: String::new(),
+            notes: String::new(),
+            favorite: false,
+            lyrics: "[Verse 1]\n".into(),
+            style: settings.song_style.clone(),
+            existing_slide_styles: Vec::new(),
+            allow_duplicate: false,
+            error: None,
+        }
+    }
+
+    pub fn from_song(settings: &AppSettings, song: &Song) -> Self {
+        let mut lyrics = String::new();
+        for (index, slide) in song.slides.iter().enumerate() {
+            let label = if slide.tag_label.trim().is_empty() {
+                format!("Bagian {}", index + 1)
+            } else {
+                slide.tag_label.clone()
+            };
+            lyrics.push('[');
+            lyrics.push_str(&label);
+            lyrics.push_str("]\n");
+            lyrics.push_str(&slide.content);
+            lyrics.push_str("\n\n");
+        }
+        if lyrics.trim().is_empty() {
+            lyrics.push_str("[Verse 1]\n");
+        }
+        Self {
+            editing_id: Some(song.id.clone()),
+            title: song.title.clone(),
+            alt_title: song.alt_title.clone().unwrap_or_default(),
+            author: song.author.clone().unwrap_or_default(),
+            copyright: song.copyright.clone().unwrap_or_default(),
+            ccli_license: song.ccli_license.clone().unwrap_or_default(),
+            ccli_song_no: song.ccli_song_no.clone().unwrap_or_default(),
+            song_number: song.song_number.clone().unwrap_or_default(),
+            notes: song.notes.clone().unwrap_or_default(),
+            favorite: song.favorite,
+            lyrics,
+            style: settings.song_style.with_overrides(&song.style),
+            existing_slide_styles: song.slides.iter().map(|s| s.style.clone()).collect(),
+            allow_duplicate: false,
+            error: None,
+        }
+    }
+
+    pub fn to_input(&self) -> Option<SongInput> {
+        if self.title.trim().is_empty() {
+            return None;
+        }
+        let mut slides = WorshipService::parse_lyrics(&self.lyrics);
+        if slides.is_empty() {
+            return None;
+        }
+        for (index, slide) in slides.iter_mut().enumerate() {
+            if let Some(style) = self.existing_slide_styles.get(index) {
+                slide.style = style.clone();
+            }
+        }
+        Some(SongInput {
+            title: self.title.trim().to_string(),
+            alt_title: non_empty(&self.alt_title),
+            author: non_empty(&self.author),
+            copyright: non_empty(&self.copyright),
+            ccli_license: non_empty(&self.ccli_license),
+            ccli_song_no: non_empty(&self.ccli_song_no),
+            song_number: non_empty(&self.song_number),
+            notes: non_empty(&self.notes),
+            style: style_to_override(&self.style),
+            favorite: self.favorite,
+            slides,
+        })
+    }
+}
+
+fn non_empty(value: &str) -> Option<String> {
+    Some(value.trim().to_string()).filter(|text| !text.is_empty())
+}
+
+fn style_to_override(style: &TextStyle) -> TextStyleOverride {
+    TextStyleOverride {
+        font_family: Some(style.font_family.clone()),
+        font_size_px: Some(style.font_size_px),
+        bold: Some(style.bold),
+        italic: Some(style.italic),
+        underline: Some(style.underline),
+        color: Some(style.color.clone()),
+        outline: Some(style.outline),
+        shadow: Some(style.shadow),
+        align: Some(style.align),
+        valign: Some(style.valign),
+        background_color: style.background_color.clone(),
+    }
+}
+
+pub struct EasyWorshipImportForm {
+    pub path: String,
+    pub preview: Option<EasyWorshipLibrary>,
+    pub confirmed: bool,
+    pub skip_duplicates: bool,
+    pub error: Option<String>,
+}
+
+impl EasyWorshipImportForm {
+    pub fn new() -> Self {
+        Self {
+            path: String::new(),
+            preview: None,
+            confirmed: false,
+            skip_duplicates: true,
+            error: None,
+        }
+    }
+}
+
+pub struct EasyWorshipScheduleImportForm {
+    pub path: String,
+    pub preview: Option<EasyWorshipSchedule>,
+    pub confirmed: bool,
+    pub reuse_existing: bool,
+    pub error: Option<String>,
+}
+
+impl EasyWorshipScheduleImportForm {
+    pub fn new() -> Self {
+        Self {
+            path: String::new(),
+            preview: None,
+            confirmed: false,
+            reuse_existing: true,
+            error: None,
+        }
+    }
+}
+
+pub struct EasyWorshipBibleImportForm {
+    pub path: String,
+    pub preview: Option<EwbPreview>,
+    pub code: String,
+    pub name: String,
+    pub language: String,
+    pub copyright: String,
+    pub license: String,
+    pub source: String,
+    pub confirmed: bool,
+    pub error: Option<String>,
+}
+
+impl EasyWorshipBibleImportForm {
+    pub fn new() -> Self {
+        Self {
+            path: String::new(),
+            preview: None,
+            code: String::new(),
+            name: String::new(),
+            language: String::new(),
+            copyright: String::new(),
+            license: String::new(),
+            source: String::new(),
+            confirmed: false,
+            error: None,
+        }
+    }
+
+    pub fn metadata(&self) -> BibleMetadata {
+        BibleMetadata {
+            code: self.code.clone(),
+            name: self.name.clone(),
+            language: self.language.clone(),
+            copyright: self.copyright.clone(),
+            license: self.license.clone(),
+            source: self.source.clone(),
+        }
+    }
+}
+
+pub struct ScheduleInfoForm {
+    pub id: String,
+    pub title: String,
+    pub service_date: String,
+    pub operator: String,
+    pub notes: String,
+}
+
+pub struct ItemSettingsForm {
+    pub item_id: String,
+    pub title: String,
+    pub item_type: String,
+    pub notes: String,
+    pub background_id: Option<String>,
+    pub audio_id: Option<String>,
+    pub audio_volume: f32,
+    pub audio_muted: bool,
+    pub audio_loop: bool,
+}
+
+pub struct BackgroundForm {
+    pub editing_id: Option<String>,
+    pub name: String,
+    pub kind: String,
+    pub color: String,
+    pub gradient_from: String,
+    pub gradient_to: String,
+    pub gradient_angle: i32,
+    pub fit: String,
+    pub asset_id: Option<String>,
+    pub is_global_default: bool,
+}
+
+impl BackgroundForm {
+    pub fn new() -> Self {
+        Self {
+            editing_id: None,
+            name: "Latar Baru".into(),
+            kind: "color".into(),
+            color: "#101322".into(),
+            gradient_from: "#0f1120".into(),
+            gradient_to: "#3a2448".into(),
+            gradient_angle: 135,
+            fit: "cover".into(),
+            asset_id: None,
+            is_global_default: false,
+        }
+    }
+
+    pub fn from_background(background: &Background) -> Self {
+        Self {
+            editing_id: Some(background.id.clone()),
+            name: background.name.clone(),
+            kind: background.kind.clone(),
+            color: background.color.clone().unwrap_or_else(|| "#101322".into()),
+            gradient_from: background
+                .gradient
+                .as_ref()
+                .map(|g| g.from.clone())
+                .unwrap_or_else(|| "#0f1120".into()),
+            gradient_to: background
+                .gradient
+                .as_ref()
+                .map(|g| g.to.clone())
+                .unwrap_or_else(|| "#3a2448".into()),
+            gradient_angle: background
+                .gradient
+                .as_ref()
+                .map(|g| g.angle_deg)
+                .unwrap_or(135),
+            fit: background.fit.clone(),
+            asset_id: background.asset_id.clone(),
+            is_global_default: background.is_global_default,
+        }
+    }
+
+    pub fn to_input(&self) -> BackgroundInput {
+        let gradient = (self.kind == "gradient").then(|| Gradient {
+            angle_deg: self.gradient_angle,
+            from: self.gradient_from.clone(),
+            to: self.gradient_to.clone(),
+        });
+        BackgroundInput {
+            name: self.name.trim().to_string(),
+            kind: self.kind.clone(),
+            asset_id: if matches!(self.kind.as_str(), "image" | "video") {
+                self.asset_id.clone()
+            } else {
+                None
+            },
+            color: (self.kind == "color").then(|| self.color.clone()),
+            gradient,
+            fit: self.fit.clone(),
+            is_global_default: self.is_global_default,
+        }
+    }
+}
+
+pub enum Dialog {
+    None,
+    Schedules,
+    NewSchedule(NewScheduleForm),
+    ScheduleInfo(ScheduleInfoForm),
+    ConfirmScheduleDelete {
+        id: String,
+        title: String,
+    },
+    ConfirmItemDelete {
+        id: String,
+        title: String,
+    },
+    ConfirmItemsDelete {
+        ids: Vec<String>,
+        count: usize,
+    },
+    ConfirmBackgroundsDelete {
+        ids: Vec<String>,
+        count: usize,
+    },
+    SongEditor(SongEditorForm),
+    ConfirmSongDelete {
+        id: String,
+        title: String,
+    },
+    ItemSettings(ItemSettingsForm),
+    BackgroundEditor(BackgroundForm),
+    ConfirmBackgroundDelete {
+        id: String,
+        title: String,
+    },
+    ConfirmMediaDelete {
+        id: String,
+        name: String,
+    },
+    Alerts,
+    ImportBible {
+        path: String,
+        confirmed: bool,
+        error: Option<String>,
+    },
+    EasyWorshipImport(EasyWorshipImportForm),
+    EasyWorshipScheduleImport(EasyWorshipScheduleImportForm),
+    EasyWorshipBibleImport(EasyWorshipBibleImportForm),
+    BibleAttribution,
+    BibleCompare,
+    Settings(Box<SettingsDraft>),
+    Check(ScheduleCheckReport),
+    About,
+    Shortcuts,
+}
+
+pub enum AppAction {
+    SaveSchedule,
+    CreateSchedule {
+        title: String,
+        service_date: Option<String>,
+        operator: Option<String>,
+        notes: Option<String>,
+    },
+    OpenSchedule(String),
+    DeleteSchedule(String),
+    AddSong(String),
+    AddScripture,
+    PreviewScripture,
+    PreviewSong(String),
+    PreviewMedia(String),
+    AddMedia(String),
+    AddBlank,
+    AddLogo,
+    PreviewItem(String),
+    DuplicateItem(String),
+    DeleteItem(String),
+    DeleteItems(Vec<String>),
+    DeleteBackgrounds(Vec<String>),
+    GoLive,
+    StopLive,
+    GoLiveItem(String),
+    NextItem,
+    PreviousItem,
+    NextSlide,
+    PreviousSlide,
+    FirstSlide,
+    LastSlide,
+    JumpSection(String),
+    SetMode(OutputMode),
+    CheckSchedule,
+    UpdateScheduleInfo(Box<ScheduleInfoForm>),
+    SaveNewSong(Box<SongInput>, bool),
+    SaveSong(String, Box<SongInput>),
+    DeleteSong(String),
+    SetSongFavorite(String, bool),
+    SaveItemSettings(Box<ItemSettingsForm>),
+    ResetItemBackground(String),
+    RelinkItem {
+        item_id: String,
+        target: String,
+        new_path: String,
+    },
+    SaveBackground(Option<String>, Box<BackgroundInput>),
+    DeleteBackground(String),
+    DeleteMedia(String),
+    ImportBible(String),
+    ImportEasyWorship {
+        songs: Vec<SongInput>,
+        skip_duplicates: bool,
+    },
+    ImportEasyWorshipSchedule {
+        path: String,
+        reuse_existing: bool,
+        confirmed: bool,
+    },
+    ImportEasyWorshipBible {
+        path: String,
+        metadata: BibleMetadata,
+        confirmed: bool,
+    },
+    ImportProject(String),
+    ExportProject {
+        schedule_id: String,
+        target_path: String,
+    },
+    ImportLibrary(String),
+    ExportLibrary(String),
+    SaveItemToLibrary(String),
+    ImportMedia,
+    SetGlobalBackground(String),
+    SetVjBackground(String),
+    ClearVj,
+    SaveSettings(Box<AppSettings>),
+    LocateItem(String),
+    OpenDataFolder,
+    Quit,
+}
+
+pub struct NativeApp {
+    pub theme: Theme,
+    pub service: Option<WorshipService>,
+    pub fatal: Option<String>,
+    pub settings: AppSettings,
+    pub startup: Option<StartupInfo>,
+    pub monitors: Vec<MonitorInfo>,
+    pub data_paths: Option<DataPaths>,
+
+    pub schedule: Option<Schedule>,
+    pub schedule_list: Vec<ScheduleSummary>,
+    pub selected_item_id: Option<String>,
+    pub schedule_selection: Vec<String>,
+    pub schedule_anchor: Option<String>,
+    pub last_resource_double_click: Option<(String, Instant)>,
+    pub control: Option<ControlSnapshot>,
+    pub live_notes: Option<String>,
+
+    pub resource_tab: ResourceTab,
+    pub live_browser_tab: LiveBrowserTab,
+    pub songs: Vec<Song>,
+    pub song_search: String,
+    pub favorites_only: bool,
+    pub selected_song_id: Option<String>,
+    pub media_assets: Vec<MediaAsset>,
+    pub media_search: String,
+    pub media_kind: Option<String>,
+    pub selected_media_id: Option<String>,
+    pub backgrounds: Vec<Background>,
+    pub selected_background_id: Option<String>,
+    pub background_selection: Vec<String>,
+    pub background_anchor: Option<String>,
+    pub bible_versions: Vec<BibleVersionSummary>,
+    pub selected_bible_id: Option<String>,
+    pub scripture_reference: String,
+    pub scripture_result: Option<ScriptureResult>,
+    pub scripture_compare: bool,
+    pub scripture_compare_id: Option<String>,
+    pub scripture_compare_result: Option<ScriptureResult>,
+    pub scripture_split: bool,
+    pub scripture_verses_per_slide: u32,
+    pub scripture_show_reference: bool,
+
+    pub images: ImageStore,
+    pub live_video: VideoTexture,
+    pub live_background_video: VideoTexture,
+    pub preview_poster: VideoTexture,
+    pub preview_poster_player: Option<MediaPlayer>,
+    pub preview_poster_key: Option<String>,
+    pub live_media: Option<MediaPlayer>,
+    pub live_media_key: Option<String>,
+    pub live_audio: Option<MediaPlayer>,
+    pub live_audio_key: Option<String>,
+    pub live_background: Option<MediaPlayer>,
+    pub live_background_key: Option<String>,
+    pub live_fade_started: Option<Instant>,
+    pub last_live_key: Option<(String, usize)>,
+    pub live_fade_duration_ms: u32,
+    pub last_backup_check: Option<Instant>,
+    pub theme_dirty: bool,
+    pub layout_epoch: u32,
+    pub applied_ui_scale: f32,
+    pub audience_open: bool,
+    pub stage_open: bool,
+    pub audience_fullscreen: bool,
+    pub stage_fullscreen: bool,
+    pub audience_mode_transition: bool,
+    pub stage_mode_transition: bool,
+    pub audience_monitor: Option<String>,
+    pub stage_monitor: Option<String>,
+
+    pub alerts: Vec<AlertMessage>,
+    pub alert_text: String,
+    pub alert_category: String,
+    pub alert_priority: i64,
+    pub alert_display_mode: String,
+    pub alert_private_stage: bool,
+    pub dialog: Dialog,
+    pub toast: Option<Toast>,
+    pub pending_actions: Vec<AppAction>,
+    pub dirty_songs: bool,
+    pub dirty_media: bool,
+    pub dirty_backgrounds: bool,
+    pub dirty_schedules: bool,
+    pub last_snapshot_error: Option<Instant>,
+}
+
+impl NativeApp {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let loaded_families = theme::install_fonts(&cc.egui_ctx);
+        let mut settings = AppSettings::default();
+        let mut service = None;
+        let mut fatal = None;
+        let mut startup = None;
+        let mut data_paths = None;
+
+        match initialize() {
+            Ok((opened, loaded_settings, info, paths)) => {
+                settings = loaded_settings;
+                service = Some(opened);
+                startup = Some(info);
+                data_paths = Some(paths);
+            }
+            Err(error) => fatal = Some(error),
+        }
+        let monitors = platform::list_monitors().unwrap_or_default();
+
+        let primary = monitors.iter().find(|m| m.is_primary).cloned();
+        let non_primary = monitors.iter().find(|m| !m.is_primary).cloned();
+        let has_second_monitor = non_primary.is_some();
+        let audience_monitor = settings
+            .audience_monitor
+            .clone()
+            .filter(|key| monitors.iter().any(|m| &m.key == key))
+            .or_else(|| non_primary.as_ref().map(|m| m.key.clone()))
+            .or_else(|| primary.as_ref().map(|m| m.key.clone()));
+        let stage_monitor = settings
+            .stage_monitor
+            .clone()
+            .filter(|key| monitors.iter().any(|m| &m.key == key))
+            .or_else(|| {
+                monitors
+                    .iter()
+                    .filter(|m| audience_monitor.as_ref() != Some(&m.key))
+                    .find(|m| !m.is_primary)
+                    .map(|m| m.key.clone())
+            })
+            .or_else(|| {
+                monitors
+                    .iter()
+                    .find(|m| audience_monitor.as_ref() != Some(&m.key))
+                    .map(|m| m.key.clone())
+            })
+            .or_else(|| primary.as_ref().map(|m| m.key.clone()));
+
+        let palette = if settings.theme == "light" {
+            Palette::light()
+        } else {
+            Palette::dark()
+        };
+        let native_theme = Theme {
+            palette,
+            slide_families: loaded_families,
+            is_dark: settings.theme != "light",
+        };
+        theme::apply(&cc.egui_ctx, &native_theme);
+        let ui_scale = settings.ui_scale;
+        cc.egui_ctx.set_zoom_factor(ui_scale);
+
+        let mut app = Self {
+            theme: native_theme,
+            service,
+            fatal,
+            settings,
+            startup,
+            monitors,
+            data_paths,
+            schedule: None,
+            schedule_list: Vec::new(),
+            selected_item_id: None,
+            schedule_selection: Vec::new(),
+            schedule_anchor: None,
+            last_resource_double_click: None,
+            control: None,
+            live_notes: None,
+            resource_tab: ResourceTab::Songs,
+            live_browser_tab: LiveBrowserTab::Media,
+            songs: Vec::new(),
+            song_search: String::new(),
+            favorites_only: false,
+            selected_song_id: None,
+            media_assets: Vec::new(),
+            media_search: String::new(),
+            media_kind: None,
+            selected_media_id: None,
+            backgrounds: Vec::new(),
+            selected_background_id: None,
+            background_selection: Vec::new(),
+            background_anchor: None,
+            bible_versions: Vec::new(),
+            selected_bible_id: None,
+            scripture_reference: String::new(),
+            scripture_result: None,
+            scripture_compare: false,
+            scripture_compare_id: None,
+            scripture_compare_result: None,
+            scripture_split: false,
+            scripture_verses_per_slide: 2,
+            scripture_show_reference: true,
+            images: ImageStore::new(&cc.egui_ctx),
+            live_video: VideoTexture::default(),
+            live_background_video: VideoTexture::default(),
+            preview_poster: VideoTexture::default(),
+            preview_poster_player: None,
+            preview_poster_key: None,
+            live_media: None,
+            live_media_key: None,
+            live_audio: None,
+            live_audio_key: None,
+            live_background: None,
+            live_background_key: None,
+            live_fade_started: None,
+            last_live_key: None,
+            live_fade_duration_ms: 0,
+            last_backup_check: None,
+            theme_dirty: false,
+            layout_epoch: 0,
+            applied_ui_scale: ui_scale,
+            audience_open: false,
+            stage_open: false,
+            audience_fullscreen: has_second_monitor,
+            stage_fullscreen: has_second_monitor,
+            audience_mode_transition: false,
+            stage_mode_transition: false,
+            audience_monitor,
+            stage_monitor,
+            alerts: Vec::new(),
+            alert_text: String::new(),
+            alert_category: "message".into(),
+            alert_priority: 50,
+            alert_display_mode: "static".into(),
+            alert_private_stage: false,
+            dialog: Dialog::None,
+            toast: None,
+            pending_actions: Vec::new(),
+            dirty_songs: true,
+            dirty_media: true,
+            dirty_backgrounds: true,
+            dirty_schedules: true,
+            last_snapshot_error: None,
+        };
+        if app.service.is_some() {
+            app.reload_schedules();
+            app.reload_settings_dependents();
+            app.open_initial_schedule();
+            app.load_all_libraries();
+            app.refresh_snapshot();
+            if app
+                .startup
+                .as_ref()
+                .is_some_and(|s| s.previous_session_crashed)
+            {
+                app.toast(
+                    "Sesi sebelumnya tidak ditutup normal. Jadwal terakhir dipulihkan.",
+                    ToastKind::Info,
+                );
+            }
+            if let Some(info) = &app.startup {
+                if !info.integrity_issues.is_empty() {
+                    app.toast(
+                        format!(
+                            "Pemeriksaan database menemukan {} masalah.",
+                            info.integrity_issues.len()
+                        ),
+                        ToastKind::Error,
+                    );
+                }
+            }
+        }
+        app
+    }
+
+    pub fn request(&mut self, action: AppAction) {
+        self.pending_actions.push(action);
+    }
+
+    pub fn toast(&mut self, text: impl Into<String>, kind: ToastKind) {
+        self.toast = Some(Toast {
+            text: text.into(),
+            kind,
+            until: Instant::now()
+                + Duration::from_secs(if kind == ToastKind::Error { 7 } else { 4 }),
+        });
+    }
+
+    pub fn error(&mut self, error: impl std::fmt::Display) {
+        self.toast(error.to_string(), ToastKind::Error);
+    }
+
+    fn service(&self) -> Option<&WorshipService> {
+        self.service.as_ref()
+    }
+
+    fn reload_settings_dependents(&mut self) {
+        self.theme.is_dark = self.settings.theme != "light";
+        self.theme.palette = if self.theme.is_dark {
+            Palette::dark()
+        } else {
+            Palette::light()
+        };
+        self.theme_dirty = true;
+    }
+
+    pub fn load_all_libraries(&mut self) {
+        self.reload_songs();
+        self.reload_media();
+        self.reload_backgrounds();
+        self.reload_bibles();
+    }
+
+    pub fn reload_songs(&mut self) {
+        let Some(service) = self.service() else {
+            return;
+        };
+        let filter = SongFilter {
+            search: (!self.song_search.trim().is_empty())
+                .then(|| self.song_search.trim().to_string()),
+            favorites_only: self.favorites_only,
+        };
+        match service.list_songs(&filter) {
+            Ok(songs) => {
+                if !songs
+                    .iter()
+                    .any(|s| Some(&s.id) == self.selected_song_id.as_ref())
+                {
+                    self.selected_song_id = songs.first().map(|s| s.id.clone());
+                }
+                self.songs = songs;
+                self.dirty_songs = false;
+            }
+            Err(error) => self.error(error),
+        }
+    }
+
+    pub fn reload_media(&mut self) {
+        let Some(service) = self.service() else {
+            return;
+        };
+        let filter = MediaFilter {
+            search: (!self.media_search.trim().is_empty())
+                .then(|| self.media_search.trim().to_string()),
+            kind: self.media_kind.clone(),
+        };
+        match service.list_media(&filter) {
+            Ok(media) => {
+                if !media
+                    .iter()
+                    .any(|m| Some(&m.id) == self.selected_media_id.as_ref())
+                {
+                    self.selected_media_id = media.first().map(|m| m.id.clone());
+                }
+                self.media_assets = media;
+                self.dirty_media = false;
+            }
+            Err(error) => self.error(error),
+        }
+    }
+
+    pub fn reload_backgrounds(&mut self) {
+        let Some(service) = self.service() else {
+            return;
+        };
+        match service.list_backgrounds() {
+            Ok(backgrounds) => {
+                if !backgrounds
+                    .iter()
+                    .any(|b| Some(&b.id) == self.selected_background_id.as_ref())
+                {
+                    self.selected_background_id = backgrounds.first().map(|b| b.id.clone());
+                }
+                self.backgrounds = backgrounds;
+                self.dirty_backgrounds = false;
+            }
+            Err(error) => self.error(error),
+        }
+    }
+
+    pub fn reload_bibles(&mut self) {
+        let Some(service) = self.service() else {
+            return;
+        };
+        match service.list_bible_versions() {
+            Ok(versions) => {
+                if !versions
+                    .iter()
+                    .any(|v| Some(&v.id) == self.selected_bible_id.as_ref())
+                {
+                    self.selected_bible_id = versions
+                        .iter()
+                        .find(|v| Some(&v.id) == self.settings.default_bible_version.as_ref())
+                        .map(|v| v.id.clone())
+                        .or_else(|| versions.first().map(|v| v.id.clone()));
+                }
+                self.bible_versions = versions;
+                self.scripture_result = None;
+            }
+            Err(error) => self.error(error),
+        }
+    }
+
+    pub fn reload_schedules(&mut self) {
+        let Some(service) = self.service() else {
+            return;
+        };
+        match service.list_schedules() {
+            Ok(list) => {
+                self.schedule_list = list;
+                self.dirty_schedules = false;
+            }
+            Err(error) => self.error(error),
+        }
+    }
+
+    fn open_initial_schedule(&mut self) {
+        let info = self.startup.clone();
+        let target = info
+            .as_ref()
+            .and_then(|info| {
+                if info.previous_session_crashed {
+                    info.draft_schedule_id
+                        .clone()
+                        .or_else(|| info.active_schedule_id.clone())
+                } else {
+                    info.active_schedule_id
+                        .clone()
+                        .or_else(|| info.draft_schedule_id.clone())
+                }
+            })
+            .or_else(|| self.schedule_list.first().map(|s| s.id.clone()));
+        if let Some(id) = target {
+            self.open_schedule_by_id(&id, true);
+        }
+        self.reload_schedule();
+        if self
+            .control
+            .as_ref()
+            .and_then(|c| c.preview.as_ref())
+            .is_none()
+        {
+            if let Some(first) = self.schedule.as_ref().and_then(|s| s.items.first()) {
+                let first_id = first.id.clone();
+                self.preview_item(&first_id);
+            }
+        }
+    }
+
+    pub fn open_schedule_by_id(&mut self, id: &str, force: bool) {
+        let Some(service) = self.service() else {
+            return;
+        };
+        match service.open_schedule(id, force) {
+            Ok(schedule) => {
+                self.schedule = Some(schedule);
+                self.selected_item_id = None;
+                self.live_notes = None;
+                self.dialog = Dialog::None;
+                self.dirty_schedules = true;
+                self.refresh_snapshot();
+                self.reload_schedule();
+                if self
+                    .control
+                    .as_ref()
+                    .and_then(|c| c.preview.as_ref())
+                    .is_none()
+                {
+                    if let Some(first) = self.schedule.as_ref().and_then(|s| s.items.first()) {
+                        let first_id = first.id.clone();
+                        self.preview_item(&first_id);
+                    }
+                }
+            }
+            Err(error) => self.error(error),
+        }
+    }
+
+    pub fn reload_schedule(&mut self) {
+        let (schedule, live_notes) = {
+            let Some(service) = self.service() else {
+                return;
+            };
+            (
+                service.current_schedule().ok().flatten(),
+                service.live_notes().unwrap_or(None),
+            )
+        };
+        let next_selected = schedule.as_ref().and_then(|schedule| {
+            if schedule
+                .items
+                .iter()
+                .any(|item| Some(&item.id) == self.selected_item_id.as_ref())
+            {
+                self.selected_item_id.clone()
+            } else {
+                schedule.items.first().map(|item| item.id.clone())
+            }
+        });
+        self.schedule = schedule;
+        self.selected_item_id = next_selected;
+        self.live_notes = live_notes;
+        self.refresh_snapshot();
+    }
+
+    pub fn refresh_snapshot(&mut self) {
+        let Some(service) = self.service() else {
+            return;
+        };
+        match service.control_snapshot() {
+            Ok(snapshot) => {
+                self.control = Some(snapshot);
+            }
+            Err(error) => {
+                if self
+                    .last_snapshot_error
+                    .is_none_or(|time| time.elapsed() > Duration::from_secs(5))
+                {
+                    self.last_snapshot_error = Some(Instant::now());
+                    self.error(error);
+                }
+            }
+        }
+    }
+
+    pub fn schedule_id(&self) -> Option<String> {
+        self.schedule.as_ref().map(|s| s.id.clone())
+    }
+
+    pub fn selected_item(&self) -> Option<&ScheduleItem> {
+        let id = self.selected_item_id.as_deref()?;
+        self.schedule
+            .as_ref()?
+            .items
+            .iter()
+            .find(|item| item.id == id)
+    }
+
+    pub fn preview_item(&mut self, item_id: &str) {
+        let Some(service) = self.service() else {
+            return;
+        };
+        match service.preview_item(item_id, 0) {
+            Ok(()) => {
+                self.selected_item_id = Some(item_id.to_string());
+                self.refresh_snapshot();
+            }
+            Err(error) => self.error(error),
+        }
+    }
+
+    pub fn add_song_to_schedule(&mut self, song_id: &str) {
+        let Some(schedule_id) = self.schedule_id() else {
+            self.error("Buka atau buat jadwal terlebih dahulu.");
+            return;
+        };
+        let Some(service) = self.service() else {
+            return;
+        };
+        let after = self.selected_item_id.clone();
+        match service.add_song_item(&schedule_id, song_id, after.as_deref()) {
+            Ok(result) => {
+                self.schedule = Some(result.schedule);
+                self.selected_item_id = Some(result.item_id.clone());
+                self.refresh_snapshot();
+                self.preview_item(&result.item_id);
+                self.dirty_schedules = true;
+                self.toast("Lagu ditambahkan ke jadwal.", ToastKind::Success);
+            }
+            Err(error) => self.error(error),
+        }
+    }
+
+    pub fn preview_scripture_result(&mut self) {
+        let Some(result) = self.scripture_result.clone() else {
+            self.error("Cari ayat terlebih dahulu.");
+            return;
+        };
+        let version_id = result.version_id.clone();
+        let Some(service) = self.service() else {
+            return;
+        };
+        let split_mode = if self.scripture_split {
+            "multiple"
+        } else {
+            "one_per_slide"
+        };
+        match service.preview_scripture(
+            &version_id,
+            &result.reference,
+            split_mode,
+            self.scripture_verses_per_slide,
+            self.scripture_show_reference,
+        ) {
+            Ok(()) => {
+                self.selected_item_id = None;
+                self.refresh_snapshot();
+                self.toast(
+                    "Ayat dimuat ke Preview. Tambahkan ke jadwal untuk Go Live.",
+                    ToastKind::Info,
+                );
+            }
+            Err(error) => self.error(error),
+        }
+    }
+
+    pub fn add_scripture_to_schedule(&mut self) {
+        let Some(schedule_id) = self.schedule_id() else {
+            self.error("Buka atau buat jadwal terlebih dahulu.");
+            return;
+        };
+        let Some(version_id) = self.selected_bible_id.clone() else {
+            self.error("Impor versi Alkitab terlebih dahulu.");
+            return;
+        };
+        let Some(result) = self.scripture_result.clone() else {
+            self.error("Cari ayat terlebih dahulu.");
+            return;
+        };
+        let Some(service) = self.service() else {
+            return;
+        };
+        let after = self.selected_item_id.clone();
+        let split_mode = if self.scripture_split {
+            "multiple"
+        } else {
+            "one_per_slide"
+        };
+        match service.add_scripture_item(
+            &schedule_id,
+            &version_id,
+            &result.reference,
+            split_mode,
+            self.scripture_verses_per_slide,
+            self.scripture_show_reference,
+            after.as_deref(),
+        ) {
+            Ok(result) => {
+                self.schedule = Some(result.schedule);
+                self.selected_item_id = Some(result.item_id.clone());
+                self.refresh_snapshot();
+                self.preview_item(&result.item_id);
+                self.dirty_schedules = true;
+                self.toast("Ayat ditambahkan ke jadwal.", ToastKind::Success);
+            }
+            Err(error) => self.error(error),
+        }
+    }
+
+    pub fn add_media_to_schedule(&mut self, asset_id: &str) {
+        let Some(schedule_id) = self.schedule_id() else {
+            self.error("Buka atau buat jadwal terlebih dahulu.");
+            return;
+        };
+        let Some(service) = self.service() else {
+            return;
+        };
+        let fit = "cover";
+        let after = self.selected_item_id.clone();
+        match service.add_media_item(&schedule_id, asset_id, fit, false, after.as_deref()) {
+            Ok(result) => {
+                self.schedule = Some(result.schedule);
+                self.selected_item_id = Some(result.item_id.clone());
+                self.refresh_snapshot();
+                self.preview_item(&result.item_id);
+                self.dirty_schedules = true;
+                self.toast("Media ditambahkan ke jadwal.", ToastKind::Success);
+            }
+            Err(error) => self.error(error),
+        }
+    }
+
+    pub fn add_blank_or_logo(&mut self, logo: bool) {
+        let Some(schedule_id) = self.schedule_id() else {
+            self.error("Buka atau buat jadwal terlebih dahulu.");
+            return;
+        };
+        let Some(service) = self.service() else {
+            return;
+        };
+        let after = self.selected_item_id.clone();
+        let result = if logo {
+            service.add_logo_item(&schedule_id, "Logo", after.as_deref())
+        } else {
+            service.add_blank_item(&schedule_id, "Blank", after.as_deref())
+        };
+        match result {
+            Ok(result) => {
+                self.schedule = Some(result.schedule);
+                self.selected_item_id = Some(result.item_id.clone());
+                self.refresh_snapshot();
+                self.preview_item(&result.item_id);
+                self.dirty_schedules = true;
+                self.toast(
+                    if logo {
+                        "Logo ditambahkan ke jadwal."
+                    } else {
+                        "Blank ditambahkan ke jadwal."
+                    },
+                    ToastKind::Success,
+                );
+            }
+            Err(error) => self.error(error),
+        }
+    }
+
+    pub fn allow_resource_double_click(&mut self, key: &str) -> bool {
+        let now = Instant::now();
+        if let Some((last, at)) = &self.last_resource_double_click {
+            if last == key && now.duration_since(*at) < Duration::from_millis(350) {
+                return false;
+            }
+        }
+        self.last_resource_double_click = Some((key.to_string(), now));
+        true
+    }
+
+    pub fn lookup_scripture(&mut self) {
+        let Some(version_id) = self.selected_bible_id.clone() else {
+            self.error("Impor versi Alkitab terlebih dahulu.");
+            return;
+        };
+        let reference = self.scripture_reference.trim().to_string();
+        if reference.is_empty() {
+            self.error("Masukkan referensi ayat, misalnya Yohanes 3:16.");
+            return;
+        }
+        let primary_lookup = {
+            let Some(service) = self.service() else {
+                return;
+            };
+            service.lookup_scripture(&version_id, &reference)
+        };
+        match primary_lookup {
+            Ok(result) => {
+                for warning in &result.warnings {
+                    self.toast(warning, ToastKind::Info);
+                }
+                self.scripture_result = Some(result);
+            }
+            Err(error) => {
+                self.scripture_result = None;
+                self.scripture_compare_result = None;
+                self.error(error);
+                return;
+            }
+        }
+        self.scripture_compare_result = None;
+        if !self.scripture_compare {
+            return;
+        }
+        let compare_id = self
+            .scripture_compare_id
+            .clone()
+            .filter(|id| id != &version_id)
+            .or_else(|| {
+                self.bible_versions
+                    .iter()
+                    .find(|version| version.id != version_id)
+                    .map(|version| version.id.clone())
+            });
+        self.scripture_compare_id = compare_id.clone();
+        let Some(compare_id) = compare_id else {
+            self.toast(
+                "Hanya ada satu versi Alkitab; impor versi kedua untuk membandingkan.",
+                ToastKind::Info,
+            );
+            return;
+        };
+        let compare_lookup = {
+            let Some(service) = self.service() else {
+                return;
+            };
+            service.lookup_scripture(&compare_id, &reference)
+        };
+        match compare_lookup {
+            Ok(result) => self.scripture_compare_result = Some(result),
+            Err(error) => {
+                self.toast(
+                    format!("Versi pembanding tidak menemukan ayat: {error}"),
+                    ToastKind::Error,
+                );
+            }
+        }
+    }
+
+    pub fn selected_song(&self) -> Option<&Song> {
+        let id = self.selected_song_id.as_deref()?;
+        self.songs.iter().find(|song| song.id == id)
+    }
+
+    pub fn open_song_editor(&mut self, id: Option<String>) {
+        let Some(service) = self.service() else {
+            return;
+        };
+        let form = match id {
+            Some(id) => match service.get_song(&id) {
+                Ok(song) => SongEditorForm::from_song(&self.settings, &song),
+                Err(error) => {
+                    self.error(error);
+                    return;
+                }
+            },
+            None => SongEditorForm::new(&self.settings),
+        };
+        self.dialog = Dialog::SongEditor(form);
+    }
+
+    pub fn open_delete_song_confirm(&mut self, id: String) {
+        let Some(song) = self.songs.iter().find(|song| song.id == id).cloned() else {
+            self.error("Lagu tidak ditemukan.");
+            return;
+        };
+        self.dialog = Dialog::ConfirmSongDelete {
+            id: song.id,
+            title: song.title,
+        };
+    }
+
+    pub fn set_selected_song_favorite(&mut self, favorite: bool) {
+        if let Some(id) = self.selected_song_id.clone() {
+            self.request(AppAction::SetSongFavorite(id, favorite));
+        }
+    }
+
+    pub fn open_schedule_info(&mut self) {
+        let Some(schedule) = self.schedule.clone() else {
+            self.error("Buka jadwal terlebih dahulu.");
+            return;
+        };
+        self.dialog = Dialog::ScheduleInfo(ScheduleInfoForm {
+            id: schedule.id,
+            title: schedule.title,
+            service_date: schedule.service_date.unwrap_or_default(),
+            operator: schedule.operator.unwrap_or_default(),
+            notes: schedule.notes.unwrap_or_default(),
+        });
+    }
+
+    pub fn open_delete_schedule_confirm(&mut self, id: String, title: String) {
+        self.dialog = Dialog::ConfirmScheduleDelete { id, title };
+    }
+
+    pub fn open_delete_item_confirm(&mut self, id: String) {
+        let title = self
+            .schedule
+            .as_ref()
+            .and_then(|schedule| schedule.items.iter().find(|item| item.id == id))
+            .map(|item| item.snapshot.title().to_string())
+            .unwrap_or_else(|| "Item jadwal".into());
+        self.dialog = Dialog::ConfirmItemDelete { id, title };
+    }
+
+    pub fn open_item_settings(&mut self) {
+        let Some(item) = self.selected_item().cloned() else {
+            self.error("Pilih item jadwal terlebih dahulu.");
+            return;
+        };
+        self.dialog = Dialog::ItemSettings(ItemSettingsForm {
+            item_id: item.id.clone(),
+            title: item.snapshot.title().to_string(),
+            item_type: item.item_type.clone(),
+            notes: item.notes.clone().unwrap_or_default(),
+            background_id: item.background_id.clone(),
+            audio_id: item.audio.as_ref().and_then(|audio| audio.asset_id.clone()),
+            audio_volume: item.audio_volume,
+            audio_muted: item.audio_muted,
+            audio_loop: item.audio_loop,
+        });
+    }
+
+    pub fn open_background_editor(&mut self, id: Option<String>) {
+        let form = match id {
+            Some(id) => match self
+                .backgrounds
+                .iter()
+                .find(|background| background.id == id)
+            {
+                Some(background) => BackgroundForm::from_background(background),
+                None => {
+                    self.error("Latar tidak ditemukan.");
+                    return;
+                }
+            },
+            None => BackgroundForm::new(),
+        };
+        self.dialog = Dialog::BackgroundEditor(form);
+    }
+
+    pub fn open_delete_background_confirm(&mut self, id: String) {
+        let Some(background) = self.backgrounds.iter().find(|b| b.id == id).cloned() else {
+            self.error("Latar tidak ditemukan.");
+            return;
+        };
+        self.dialog = Dialog::ConfirmBackgroundDelete {
+            id: background.id,
+            title: background.name,
+        };
+    }
+
+    pub fn reload_alerts(&mut self) {
+        let Some(service) = self.service() else {
+            return;
+        };
+        match service.list_alerts() {
+            Ok(alerts) => self.alerts = alerts,
+            Err(error) => self.error(error),
+        }
+    }
+
+    pub fn open_alert_center(&mut self) {
+        self.reload_alerts();
+        self.dialog = Dialog::Alerts;
+    }
+
+    pub fn trigger_alert_now(&mut self, save_preset: bool) {
+        let input = AlertInput {
+            text: self.alert_text.trim().to_string(),
+            category: self.alert_category.clone(),
+            priority: self.alert_priority,
+            display_mode: self.alert_display_mode.clone(),
+            private_stage_only: self.alert_private_stage,
+        };
+        if input.text.is_empty() {
+            self.error("Teks alert tidak boleh kosong.");
+            return;
+        }
+        let Some(service) = self.service() else {
+            return;
+        };
+        match service.trigger_custom_alert(&input, save_preset) {
+            Ok(()) => {
+                if save_preset {
+                    self.reload_alerts();
+                }
+                self.alert_text.clear();
+                self.refresh_snapshot();
+                self.toast("Alert ditampilkan.", ToastKind::Success);
+            }
+            Err(error) => self.error(error),
+        }
+    }
+
+    pub fn process_actions(&mut self) {
+        let actions = std::mem::take(&mut self.pending_actions);
+        for action in actions {
+            match action {
+                AppAction::SaveSchedule => {
+                    if let Some(id) = self.schedule_id() {
+                        if let Some(service) = self.service() {
+                            match service.save_schedule(&id) {
+                                Ok(schedule) => {
+                                    self.schedule = Some(schedule);
+                                    self.toast("Jadwal disimpan.", ToastKind::Success);
+                                }
+                                Err(error) => self.error(error),
+                            }
+                        }
+                    }
+                }
+                AppAction::CreateSchedule {
+                    title,
+                    service_date,
+                    operator,
+                    notes,
+                } => {
+                    if title.trim().is_empty() {
+                        self.error("Judul jadwal tidak boleh kosong.");
+                        continue;
+                    }
+                    let Some(service) = self.service() else {
+                        continue;
+                    };
+                    match service.create_schedule(
+                        title.trim(),
+                        service_date.filter(|v| !v.trim().is_empty()),
+                        operator.filter(|v| !v.trim().is_empty()),
+                        notes.filter(|v| !v.trim().is_empty()),
+                    ) {
+                        Ok(schedule) => {
+                            self.dirty_schedules = true;
+                            self.reload_schedules();
+                            self.open_schedule_by_id(&schedule.id, true);
+                            self.toast("Jadwal baru dibuat.", ToastKind::Success);
+                        }
+                        Err(error) => self.error(error),
+                    }
+                }
+                AppAction::OpenSchedule(id) => self.open_schedule_by_id(&id, false),
+                AppAction::DeleteSchedule(id) => {
+                    if let Some(service) = self.service() {
+                        let result = service.delete_schedule(&id, false);
+                        match result {
+                            Ok(()) => {
+                                self.dirty_schedules = true;
+                                self.reload_schedules();
+                                if self.schedule.as_ref().is_some_and(|s| s.id == id) {
+                                    self.schedule = None;
+                                    self.selected_item_id = None;
+                                    self.refresh_snapshot();
+                                }
+                                self.toast("Jadwal dihapus.", ToastKind::Success);
+                            }
+                            Err(error) => self.error(error),
+                        }
+                    }
+                }
+                AppAction::AddSong(id) => self.add_song_to_schedule(&id),
+                AppAction::AddScripture => self.add_scripture_to_schedule(),
+                AppAction::PreviewScripture => self.preview_scripture_result(),
+                AppAction::PreviewSong(id) => {
+                    if let Some(service) = self.service() {
+                        match service.preview_song(&id) {
+                            Ok(()) => {
+                                self.selected_song_id = Some(id);
+                                self.selected_item_id = None;
+                                self.refresh_snapshot();
+                            }
+                            Err(error) => self.error(error),
+                        }
+                    }
+                }
+                AppAction::PreviewMedia(id) => {
+                    if let Some(service) = self.service() {
+                        match service.preview_media(&id) {
+                            Ok(()) => {
+                                self.selected_media_id = Some(id);
+                                self.selected_item_id = None;
+                                self.refresh_snapshot();
+                            }
+                            Err(error) => self.error(error),
+                        }
+                    }
+                }
+                AppAction::AddMedia(id) => self.add_media_to_schedule(&id),
+                AppAction::AddBlank => self.add_blank_or_logo(false),
+                AppAction::AddLogo => self.add_blank_or_logo(true),
+                AppAction::PreviewItem(id) => self.preview_item(&id),
+                AppAction::DuplicateItem(id) => {
+                    if let Some(service) = self.service() {
+                        match service.duplicate_item(&id) {
+                            Ok(result) => {
+                                self.schedule = Some(result.schedule);
+                                self.selected_item_id = Some(result.item_id.clone());
+                                self.dirty_schedules = true;
+                                self.preview_item(&result.item_id);
+                                self.toast("Item diduplikasi.", ToastKind::Success);
+                            }
+                            Err(error) => self.error(error),
+                        }
+                    }
+                }
+                AppAction::DeleteItem(id) => {
+                    if let Some(service) = self.service() {
+                        match service.delete_item(&id) {
+                            Ok(schedule) => {
+                                self.schedule = Some(schedule);
+                                self.selected_item_id = None;
+                                self.schedule_selection.clear();
+                                self.schedule_anchor = None;
+                                self.dirty_schedules = true;
+                                self.refresh_snapshot();
+                                self.reload_schedule();
+                                self.toast("Item dihapus.", ToastKind::Success);
+                            }
+                            Err(error) => self.error(error),
+                        }
+                    }
+                }
+                AppAction::DeleteItems(ids) => {
+                    let (last_schedule, deleted, failed) = {
+                        let Some(service) = self.service() else {
+                            continue;
+                        };
+                        let mut last_schedule = None;
+                        let mut deleted = 0usize;
+                        let mut failed = 0usize;
+                        for id in &ids {
+                            match service.delete_item(id) {
+                                Ok(schedule) => {
+                                    last_schedule = Some(schedule);
+                                    deleted += 1;
+                                }
+                                Err(error) => {
+                                    failed += 1;
+                                    tracing::warn!("Bulk delete item {id} failed: {error}");
+                                }
+                            }
+                        }
+                        (last_schedule, deleted, failed)
+                    };
+                    if let Some(schedule) = last_schedule {
+                        self.schedule = Some(schedule);
+                    }
+                    self.selected_item_id = None;
+                    self.schedule_selection.clear();
+                    self.schedule_anchor = None;
+                    self.dirty_schedules = true;
+                    self.refresh_snapshot();
+                    self.reload_schedule();
+                    self.toast(
+                        if failed == 0 {
+                            format!("{deleted} item dihapus.")
+                        } else {
+                            format!("{deleted} item dihapus; {failed} gagal.")
+                        },
+                        if failed == 0 {
+                            ToastKind::Success
+                        } else {
+                            ToastKind::Info
+                        },
+                    );
+                }
+                AppAction::GoLive => {
+                    let Some(service) = self.service() else {
+                        continue;
+                    };
+                    match service.go_live() {
+                        Ok(_) => {
+                            if !self.audience_open
+                                && self.monitors.iter().any(|monitor| !monitor.is_primary)
+                            {
+                                self.audience_open = true;
+                                self.toast(
+                                    "Live dimulai. Output audiens dibuka di monitor tambahan.",
+                                    ToastKind::Success,
+                                );
+                            } else {
+                                self.toast("Live dimulai.", ToastKind::Success);
+                            }
+                            self.refresh_snapshot();
+                            self.reload_schedule();
+                        }
+                        Err(error) => self.error(error),
+                    }
+                }
+                AppAction::StopLive => {
+                    if let Some(service) = self.service() {
+                        if let Err(error) = service.stop_live() {
+                            self.error(error);
+                        }
+                        self.refresh_snapshot();
+                    }
+                }
+                AppAction::GoLiveItem(id) => {
+                    if let Some(service) = self.service() {
+                        if let Err(error) = service.go_live_item(&id) {
+                            self.error(error);
+                        }
+                        self.refresh_snapshot();
+                        self.reload_schedule();
+                    }
+                }
+                AppAction::NextItem => {
+                    if let Some(service) = self.service() {
+                        if let Err(error) = service.go_live_next_item() {
+                            self.error(error);
+                        }
+                        self.refresh_snapshot();
+                        self.reload_schedule();
+                    }
+                }
+                AppAction::PreviousItem => {
+                    if let Some(service) = self.service() {
+                        if let Err(error) = service.go_live_previous_item() {
+                            self.error(error);
+                        }
+                        self.refresh_snapshot();
+                        self.reload_schedule();
+                    }
+                }
+                AppAction::NextSlide
+                | AppAction::PreviousSlide
+                | AppAction::FirstSlide
+                | AppAction::LastSlide => {
+                    if let Some(service) = self.service() {
+                        let result = match action {
+                            AppAction::NextSlide => service.live_next_slide(),
+                            AppAction::PreviousSlide => service.live_previous_slide(),
+                            AppAction::FirstSlide => service.live_first_slide(),
+                            _ => service.live_last_slide(),
+                        };
+                        if let Err(error) = result {
+                            self.error(error);
+                        }
+                        self.refresh_snapshot();
+                    }
+                }
+                AppAction::JumpSection(section) => {
+                    if let Some(service) = self.service() {
+                        if let Err(error) = service.live_jump_section(&section) {
+                            self.error(error);
+                        }
+                        self.refresh_snapshot();
+                    }
+                }
+                AppAction::SetMode(mode) => {
+                    if let Some(service) = self.service() {
+                        let name = match mode {
+                            OutputMode::Normal => "normal",
+                            OutputMode::Black => "black",
+                            OutputMode::ClearText => "clear_text",
+                            OutputMode::Logo => "logo",
+                        };
+                        if let Err(error) = service.set_output_mode(name) {
+                            self.error(error);
+                        }
+                        self.refresh_snapshot();
+                    }
+                }
+                AppAction::CheckSchedule => {
+                    if let (Some(id), Some(service)) = (self.schedule_id(), self.service()) {
+                        match service.check_schedule(&id) {
+                            Ok(report) => self.dialog = Dialog::Check(report),
+                            Err(error) => self.error(error),
+                        }
+                    } else {
+                        self.error("Buka jadwal untuk memeriksa konsistensi.");
+                    }
+                }
+                AppAction::SaveNewSong(input, allow_duplicate) => {
+                    if let Some(service) = self.service() {
+                        match service.create_song(&input, allow_duplicate) {
+                            Ok(song) => {
+                                self.dirty_songs = true;
+                                self.reload_songs();
+                                self.selected_song_id = Some(song.id.clone());
+                                self.resource_tab = ResourceTab::Songs;
+                                self.dialog = Dialog::None;
+                                self.toast("Lagu baru disimpan.", ToastKind::Success);
+                            }
+                            Err(error) => self.error(error),
+                        }
+                    }
+                }
+                AppAction::SaveSong(id, input) => {
+                    if let Some(service) = self.service() {
+                        match service.update_song(&id, &input) {
+                            Ok(song) => {
+                                self.dirty_songs = true;
+                                self.reload_songs();
+                                self.selected_song_id = Some(song.id.clone());
+                                self.resource_tab = ResourceTab::Songs;
+                                self.dialog = Dialog::None;
+                                self.toast("Lagu diperbarui.", ToastKind::Success);
+                            }
+                            Err(error) => self.error(error),
+                        }
+                    }
+                }
+                AppAction::DeleteSong(id) => {
+                    if let Some(service) = self.service() {
+                        match service.delete_song(&id) {
+                            Ok(()) => {
+                                self.dirty_songs = true;
+                                self.reload_songs();
+                                self.dialog = Dialog::None;
+                                self.toast("Lagu dihapus dari pustaka.", ToastKind::Success);
+                            }
+                            Err(error) => self.error(error),
+                        }
+                    }
+                }
+                AppAction::SetSongFavorite(id, favorite) => {
+                    if let Some(service) = self.service() {
+                        match service.set_song_favorite(&id, favorite) {
+                            Ok(()) => {
+                                self.dirty_songs = true;
+                                self.reload_songs();
+                            }
+                            Err(error) => self.error(error),
+                        }
+                    }
+                }
+                AppAction::SaveItemSettings(form) => {
+                    if let Some(service) = self.service() {
+                        let notes =
+                            Some(form.notes.trim().to_string()).filter(|text| !text.is_empty());
+                        let mut result =
+                            service.update_item_notes(&form.item_id, notes).map(|_| ());
+                        if result.is_ok() {
+                            result = service
+                                .set_item_background(&form.item_id, form.background_id.as_deref())
+                                .map(|_| ());
+                        }
+                        if result.is_ok() {
+                            result = service
+                                .set_item_audio(
+                                    &form.item_id,
+                                    form.audio_id.as_deref(),
+                                    form.audio_volume,
+                                    form.audio_muted,
+                                    form.audio_loop,
+                                )
+                                .map(|_| ());
+                        }
+                        match result {
+                            Ok(()) => {
+                                self.dialog = Dialog::None;
+                                self.reload_schedule();
+                                self.toast("Pengaturan item disimpan.", ToastKind::Success);
+                            }
+                            Err(error) => self.error(error),
+                        }
+                    }
+                }
+                AppAction::ResetItemBackground(item_id) => {
+                    if let Some(service) = self.service() {
+                        match service.set_item_background(&item_id, None) {
+                            Ok(_) => {
+                                self.reload_schedule();
+                                self.toast("Latar item kembali otomatis.", ToastKind::Success);
+                            }
+                            Err(error) => self.error(error),
+                        }
+                    }
+                }
+                AppAction::RelinkItem {
+                    item_id,
+                    target,
+                    new_path,
+                } => {
+                    if let Some(service) = self.service() {
+                        match service.relink_item_asset(&item_id, &target, &new_path) {
+                            Ok(_) => {
+                                self.reload_schedule();
+                                self.dialog = Dialog::None;
+                                self.toast("Aset item berhasil direlink.", ToastKind::Success);
+                            }
+                            Err(error) => self.error(error),
+                        }
+                    }
+                }
+                AppAction::SaveBackground(editing_id, input) => {
+                    if let Some(service) = self.service() {
+                        let result = if let Some(id) = editing_id {
+                            service.update_background(&id, &input).map(|_| ())
+                        } else {
+                            service.create_background(&input).map(|_| ())
+                        };
+                        match result {
+                            Ok(()) => {
+                                self.dirty_backgrounds = true;
+                                self.reload_backgrounds();
+                                self.dialog = Dialog::None;
+                                self.toast("Latar disimpan.", ToastKind::Success);
+                            }
+                            Err(error) => self.error(error),
+                        }
+                    }
+                }
+                AppAction::DeleteBackground(id) => {
+                    if let Some(service) = self.service() {
+                        match service.delete_background(&id) {
+                            Ok(()) => {
+                                self.dirty_backgrounds = true;
+                                self.reload_backgrounds();
+                                self.dialog = Dialog::None;
+                                self.toast("Latar dihapus.", ToastKind::Success);
+                            }
+                            Err(error) => self.error(error),
+                        }
+                    }
+                }
+                AppAction::DeleteBackgrounds(ids) => {
+                    let (deleted, failed) = {
+                        let Some(service) = self.service() else {
+                            continue;
+                        };
+                        let mut deleted = 0usize;
+                        let mut failed = 0usize;
+                        for id in &ids {
+                            match service.delete_background(id) {
+                                Ok(()) => deleted += 1,
+                                Err(error) => {
+                                    failed += 1;
+                                    tracing::warn!("Bulk delete background {id} failed: {error}");
+                                }
+                            }
+                        }
+                        (deleted, failed)
+                    };
+                    self.dirty_backgrounds = true;
+                    self.reload_backgrounds();
+                    if self
+                        .selected_background_id
+                        .as_ref()
+                        .is_some_and(|id| ids.contains(id))
+                    {
+                        self.selected_background_id = None;
+                    }
+                    self.background_selection.clear();
+                    self.background_anchor = None;
+                    self.toast(
+                        if failed == 0 {
+                            format!("{deleted} latar dihapus.")
+                        } else {
+                            format!("{deleted} latar dihapus; {failed} gagal.")
+                        },
+                        if failed == 0 {
+                            ToastKind::Success
+                        } else {
+                            ToastKind::Info
+                        },
+                    );
+                }
+                AppAction::DeleteMedia(id) => {
+                    if let Some(service) = self.service() {
+                        match service.delete_media(&id) {
+                            Ok(()) => {
+                                self.dirty_media = true;
+                                self.reload_media();
+                                self.dialog = Dialog::None;
+                                self.toast("Media dihapus dari pustaka.", ToastKind::Success);
+                            }
+                            Err(error) => self.error(error),
+                        }
+                    }
+                }
+                AppAction::ImportBible(path) => {
+                    if let Some(service) = self.service() {
+                        match service.import_bible_json(&path, true) {
+                            Ok(version) => {
+                                self.reload_bibles();
+                                self.selected_bible_id = Some(version.id.clone());
+                                self.resource_tab = ResourceTab::Scriptures;
+                                self.dialog = Dialog::None;
+                                self.toast(
+                                    format!("Alkitab {} diimpor.", version.name),
+                                    ToastKind::Success,
+                                );
+                            }
+                            Err(error) => self.error(error),
+                        }
+                    }
+                }
+                AppAction::ImportEasyWorship {
+                    songs,
+                    skip_duplicates,
+                } => {
+                    let total = songs.len();
+                    if let Some(service) = self.service() {
+                        match service.import_easyworship_songs(&songs, skip_duplicates) {
+                            Ok(report) => {
+                                for warning in &report.warnings {
+                                    tracing::warn!("EasyWorship import: {warning}");
+                                }
+                                self.dirty_songs = true;
+                                self.reload_songs();
+                                self.resource_tab = ResourceTab::Songs;
+                                let mut summary =
+                                    format!("{} dari {} lagu diimpor", report.imported, total);
+                                if report.duplicates > 0 {
+                                    summary.push_str(&format!(
+                                        "; {} duplikat dilewati",
+                                        report.duplicates
+                                    ));
+                                }
+                                if report.invalid > 0 {
+                                    summary.push_str(&format!("; {} tidak valid", report.invalid));
+                                }
+                                self.toast(
+                                    format!("Impor EasyWorship selesai: {summary}."),
+                                    if report.imported > 0 {
+                                        ToastKind::Success
+                                    } else {
+                                        ToastKind::Info
+                                    },
+                                );
+                            }
+                            Err(error) => self.error(error),
+                        }
+                    }
+                }
+                AppAction::ImportEasyWorshipSchedule {
+                    path,
+                    reuse_existing,
+                    confirmed,
+                } => {
+                    if let Some(service) = self.service() {
+                        match service.import_easyworship_schedule(&path, reuse_existing, confirmed)
+                        {
+                            Ok(report) => {
+                                for warning in &report.warnings {
+                                    tracing::warn!("EasyWorship schedule import: {warning}");
+                                }
+                                self.dirty_schedules = true;
+                                self.reload_schedules();
+                                if report.created_songs > 0 {
+                                    self.dirty_songs = true;
+                                    self.reload_songs();
+                                }
+                                let live_active = self
+                                    .control
+                                    .as_ref()
+                                    .is_some_and(|control| control.live.is_some());
+                                let mut summary = format!(
+                                    "{} lagu masuk jadwal ({} baru, {} dipakai ulang)",
+                                    report.imported_items,
+                                    report.created_songs,
+                                    report.reused_songs
+                                );
+                                if report.skipped_items > 0 {
+                                    summary.push_str(&format!(
+                                        "; {} item dilewati",
+                                        report.skipped_items
+                                    ));
+                                }
+                                if live_active {
+                                    self.dialog = Dialog::None;
+                                    self.toast(
+                                        format!(
+                                            "Jadwal EasyWorship diimpor: {summary}. Buka dari daftar jadwal setelah siaran berakhir."
+                                        ),
+                                        ToastKind::Success,
+                                    );
+                                } else {
+                                    self.open_schedule_by_id(&report.schedule_id, false);
+                                    self.toast(
+                                        format!("Jadwal EasyWorship diimpor: {summary}."),
+                                        if report.imported_items > 0 {
+                                            ToastKind::Success
+                                        } else {
+                                            ToastKind::Info
+                                        },
+                                    );
+                                }
+                            }
+                            Err(error) => self.error(error),
+                        }
+                    }
+                }
+                AppAction::ImportEasyWorshipBible {
+                    path,
+                    metadata,
+                    confirmed,
+                } => {
+                    if let Some(service) = self.service() {
+                        match service.import_easyworship_bible(&path, metadata, confirmed) {
+                            Ok(version) => {
+                                self.reload_bibles();
+                                self.selected_bible_id = Some(version.id.clone());
+                                self.resource_tab = ResourceTab::Scriptures;
+                                self.dialog = Dialog::None;
+                                self.toast(
+                                    format!("Alkitab EasyWorship {} diimpor.", version.name),
+                                    ToastKind::Success,
+                                );
+                            }
+                            Err(error) => self.error(error),
+                        }
+                    }
+                }
+                AppAction::ImportProject(path) => {
+                    if let Some(service) = self.service() {
+                        match service.import_project(&path) {
+                            Ok(report) => {
+                                self.dirty_schedules = true;
+                                self.reload_schedules();
+                                self.open_schedule_by_id(&report.schedule_id, true);
+                                self.load_all_libraries();
+                                let warnings = report.warnings.len();
+                                self.toast(
+                                    if warnings > 0 {
+                                        format!(
+                                            "Proyek diimpor dengan {warnings} peringatan. {} item.",
+                                            report.item_count
+                                        )
+                                    } else {
+                                        format!("Proyek diimpor: {} item.", report.item_count)
+                                    },
+                                    ToastKind::Success,
+                                );
+                            }
+                            Err(error) => self.error(error),
+                        }
+                    }
+                }
+                AppAction::ExportProject {
+                    schedule_id,
+                    target_path,
+                } => {
+                    if let Some(service) = self.service() {
+                        match service.export_project(&schedule_id, &target_path, true) {
+                            Ok(report) => self.toast(
+                                format!(
+                                    "Proyek diekspor: {} media dipaketkan.",
+                                    report.packed_assets
+                                ),
+                                ToastKind::Success,
+                            ),
+                            Err(error) => self.error(error),
+                        }
+                    }
+                }
+                AppAction::ImportLibrary(path) => {
+                    if let Some(service) = self.service() {
+                        match service.import_library(&path) {
+                            Ok(_report) => {
+                                self.reload_settings_dependents();
+                                self.load_all_libraries();
+                                self.dirty_schedules = true;
+                                self.reload_schedules();
+                                self.open_initial_schedule();
+                                self.toast("Pustaka dipulihkan dari cadangan.", ToastKind::Success);
+                            }
+                            Err(error) => self.error(error),
+                        }
+                    }
+                }
+                AppAction::ExportLibrary(target_path) => {
+                    if let Some(service) = self.service() {
+                        match service.export_library(&target_path) {
+                            Ok(report) => self.toast(
+                                format!("Pustaka diekspor: {} lagu.", report.song_count),
+                                ToastKind::Success,
+                            ),
+                            Err(error) => self.error(error),
+                        }
+                    }
+                }
+                AppAction::SaveItemToLibrary(item_id) => {
+                    if let Some(service) = self.service() {
+                        match service.save_item_to_library(&item_id) {
+                            Ok(song) => {
+                                self.dirty_songs = true;
+                                self.reload_songs();
+                                self.selected_song_id = Some(song.id);
+                                self.toast("Item disimpan ke pustaka lagu.", ToastKind::Success);
+                            }
+                            Err(error) => self.error(error),
+                        }
+                    }
+                }
+                AppAction::UpdateScheduleInfo(form) => {
+                    if let Some(service) = self.service() {
+                        let patch = SchedulePatch {
+                            title: Some(form.title.trim().to_string())
+                                .filter(|text| !text.is_empty()),
+                            service_date: Some(form.service_date.trim().to_string())
+                                .filter(|text| !text.is_empty()),
+                            operator: Some(form.operator.trim().to_string())
+                                .filter(|text| !text.is_empty()),
+                            notes: Some(form.notes.trim().to_string())
+                                .filter(|text| !text.is_empty()),
+                        };
+                        match service.update_schedule_metadata(&form.id, &patch) {
+                            Ok(schedule) => {
+                                self.schedule = Some(schedule);
+                                self.dirty_schedules = true;
+                                self.dialog = Dialog::None;
+                                self.toast("Info jadwal diperbarui.", ToastKind::Success);
+                            }
+                            Err(error) => self.error(error),
+                        }
+                    }
+                }
+                AppAction::ImportMedia => self.import_media(),
+                AppAction::SetGlobalBackground(id) => {
+                    if let Some(service) = self.service() {
+                        match service.set_global_background(&id) {
+                            Ok(_) => {
+                                self.dirty_backgrounds = true;
+                                self.reload_backgrounds();
+                                self.refresh_snapshot();
+                                self.toast("Latar global diperbarui.", ToastKind::Success);
+                            }
+                            Err(error) => self.error(error),
+                        }
+                    }
+                }
+                AppAction::SetVjBackground(id) => {
+                    if let Some(service) = self.service() {
+                        match service.set_vj_background(&id) {
+                            Ok(()) => {
+                                self.refresh_snapshot();
+                                self.toast("Latar Live diganti.", ToastKind::Success);
+                            }
+                            Err(error) => self.error(error),
+                        }
+                    }
+                }
+                AppAction::ClearVj => {
+                    if let Some(service) = self.service() {
+                        if let Err(error) = service.clear_vj_background() {
+                            self.error(error);
+                        }
+                        self.refresh_snapshot();
+                    }
+                }
+                AppAction::SaveSettings(settings) => {
+                    if let Some(service) = self.service() {
+                        match service.save_settings(*settings) {
+                            Ok(saved) => {
+                                self.settings = saved;
+                                self.reload_settings_dependents();
+                                self.refresh_snapshot();
+                                self.toast("Pengaturan disimpan.", ToastKind::Success);
+                            }
+                            Err(error) => self.error(error),
+                        }
+                    }
+                }
+                AppAction::LocateItem(id) => {
+                    self.selected_item_id = Some(id.clone());
+                    self.dialog = Dialog::None;
+                    self.preview_item(&id);
+                }
+                AppAction::OpenDataFolder => {
+                    if let Some(paths) = &self.data_paths {
+                        if let Err(error) = platform::reveal_in_explorer(&paths.root) {
+                            self.error(error);
+                        }
+                    }
+                }
+                AppAction::Quit => {
+                    if let Some(service) = self.service() {
+                        service.shutdown();
+                    }
+                    std::process::exit(0);
+                }
+            }
+        }
+    }
+
+    fn import_media(&mut self) {
+        let Some(files) = platform::pick_files("Impor media ke pustaka") else {
+            return;
+        };
+        let paths: Vec<String> = files
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect();
+        let Some(service) = self.service() else {
+            return;
+        };
+        match service.import_media(&paths, true) {
+            Ok(report) => {
+                let imported = report.assets.len();
+                let errors = report.errors.len();
+                self.dirty_media = true;
+                self.reload_media();
+                if errors > 0 {
+                    self.toast(
+                        format!("{imported} media diimpor, {errors} gagal."),
+                        ToastKind::Error,
+                    );
+                } else if let Some(warning) = report.warnings.first() {
+                    self.toast(
+                        format!("{imported} media diimpor. {warning}"),
+                        ToastKind::Info,
+                    );
+                } else {
+                    self.toast(
+                        format!("{imported} media diimpor ke pustaka."),
+                        ToastKind::Success,
+                    );
+                }
+            }
+            Err(error) => self.error(error),
+        }
+    }
+
+    pub fn toggle_live_media(&mut self) {
+        let Some(control) = self.control.clone() else {
+            return;
+        };
+        let Some(view) = control.live.as_ref() else {
+            return;
+        };
+        let Some(media) = view.media.as_ref() else {
+            return;
+        };
+        if !matches!(media.kind.as_str(), "video" | "audio") {
+            return;
+        }
+        let playing = view.playback.status == "playing";
+        if let Some(service) = self.service_ref() {
+            if let Err(error) = service.set_live_media_playing(!playing) {
+                self.error(error);
+                return;
+            }
+        }
+        if let Some(player) = &mut self.live_media {
+            if matches!(player.status, PlayerStatus::Error(_)) {
+                self.live_media = None;
+                self.live_media_key = None;
+            } else if playing {
+                player.pause();
+            } else {
+                player.play();
+            }
+        }
+        self.refresh_snapshot();
+    }
+
+    pub fn stop_live_media(&mut self) {
+        if let Some(service) = self.service_ref() {
+            let _ = service.stop_live_media();
+        }
+        if let Some(player) = &mut self.live_media {
+            player.stop();
+        }
+        self.refresh_snapshot();
+    }
+
+    pub fn set_live_media_volume(&mut self, volume: f32, muted: bool) {
+        if let Some(service) = self.service_ref() {
+            let _ = service.set_live_media_volume(volume, muted);
+        }
+        if let Some(player) = &mut self.live_media {
+            player.set_volume(volume * self.settings.master_volume);
+            player.set_muted(muted);
+        }
+        self.refresh_snapshot();
+    }
+
+    pub fn toggle_live_audio(&mut self) {
+        let Some(control) = self.control.clone() else {
+            return;
+        };
+        let Some(view) = control.live.as_ref() else {
+            return;
+        };
+        if view.audio.is_none() {
+            return;
+        }
+        let playing = view.audio_playback.status == "playing";
+        if let Some(service) = self.service_ref() {
+            if let Err(error) = service.set_live_audio_playing(!playing) {
+                self.error(error);
+                return;
+            }
+        }
+        if let Some(player) = &mut self.live_audio {
+            if matches!(player.status, PlayerStatus::Error(_)) {
+                self.live_audio = None;
+                self.live_audio_key = None;
+            } else if playing {
+                player.pause();
+            } else {
+                player.play();
+            }
+        }
+        self.refresh_snapshot();
+    }
+
+    pub fn stop_live_audio(&mut self) {
+        if let Some(service) = self.service_ref() {
+            let _ = service.stop_live_audio();
+        }
+        if let Some(player) = &mut self.live_audio {
+            player.stop();
+        }
+        self.refresh_snapshot();
+    }
+
+    pub fn set_live_audio_volume(&mut self, volume: f32, muted: bool) {
+        if let Some(service) = self.service_ref() {
+            let _ = service.set_live_audio_volume(volume, muted);
+        }
+        if let Some(player) = &mut self.live_audio {
+            player.set_volume(volume * self.settings.master_volume);
+            player.set_muted(muted);
+        }
+        self.refresh_snapshot();
+    }
+
+    fn sync_media(&mut self, ctx: &egui::Context) {
+        let Some(control) = self.control.clone() else {
+            return;
+        };
+        let live = control.live.clone();
+        let preview = control.preview.clone();
+        let master = self.settings.master_volume;
+        let black_like = matches!(control.mode, OutputMode::Black | OutputMode::Logo);
+
+        let live_media_key = live.as_ref().and_then(live_media_key);
+        if live_media_key != self.live_media_key {
+            self.live_media = None;
+            self.live_media_key = live_media_key.clone();
+            self.live_video.clear();
+            if let (Some(view), Some(_)) = (live.as_ref(), live_media_key.as_ref()) {
+                if let Some(media) = &view.media {
+                    self.live_media = Some(MediaPlayer::start(
+                        &media.path,
+                        view.playback.status == "playing" && !black_like,
+                        view.playback.muted,
+                        view.playback.volume * master,
+                        view.playback.loop_playback,
+                    ));
+                }
+            }
+        }
+
+        let live_audio_key = live.as_ref().and_then(|view| {
+            view.audio
+                .as_ref()
+                .map(|audio| format!("{}|{}|{}", view.item_id, audio.path, audio.loop_playback))
+        });
+        if live_audio_key != self.live_audio_key {
+            self.live_audio = None;
+            self.live_audio_key = live_audio_key.clone();
+            if let (Some(view), Some(_)) = (live.as_ref(), live_audio_key.as_ref()) {
+                if let Some(audio) = &view.audio {
+                    self.live_audio = Some(MediaPlayer::start(
+                        &audio.path,
+                        view.audio_playback.status == "playing" && !black_like,
+                        view.audio_playback.muted,
+                        view.audio_playback.volume * master,
+                        audio.loop_playback,
+                    ));
+                }
+            }
+        }
+
+        let live_bg_key = live.as_ref().and_then(background_video_key);
+        if live_bg_key != self.live_background_key {
+            self.live_background = None;
+            self.live_background_key = live_bg_key.clone();
+            self.live_background_video.clear();
+            if let Some(path) = live_bg_key.as_ref() {
+                // Background/VJ videos loop by default; foreground media videos
+                // are forced to play once in the core presentation model.
+                self.live_background = Some(MediaPlayer::start(path, true, true, 0.0, true));
+            }
+        }
+
+        let preview_video = preview.as_ref().and_then(|view| {
+            view.media
+                .as_ref()
+                .filter(|media| media.kind == "video")
+                .map(|media| (view.item_id.clone(), media.path.clone()))
+        });
+        let poster_key = preview_video
+            .as_ref()
+            .map(|(item_id, path)| format!("{item_id}|{path}"));
+        if poster_key != self.preview_poster_key {
+            self.preview_poster_player = None;
+            self.preview_poster_key = poster_key.clone();
+            self.preview_poster.clear();
+            if let Some((_, path)) = preview_video.as_ref() {
+                let has_thumbnail = self.media_assets.iter().any(|asset| {
+                    (asset.path == *path
+                        || asset.managed_path.as_deref() == Some(path.as_str())
+                        || asset.source_path.as_deref() == Some(path.as_str()))
+                        && asset.thumbnail_path.is_some()
+                });
+                if !has_thumbnail {
+                    self.preview_poster_player =
+                        Some(MediaPlayer::start(path, true, true, 0.0, false));
+                }
+            }
+        }
+        let mut events: Vec<(&'static str, MediaEvent)> = Vec::new();
+        if let Some(player) = &mut self.live_media {
+            for event in player.poll() {
+                events.push(("live-media", event));
+            }
+            if let Some(frame) = player.take_frame() {
+                let seq = player.frame_seq();
+                self.live_video.sync(ctx, Some(frame), seq);
+            }
+        }
+        if let Some(player) = &mut self.live_audio {
+            for event in player.poll() {
+                events.push(("live-audio", event));
+            }
+        }
+        if let Some(player) = &mut self.live_background {
+            for event in player.poll() {
+                events.push(("live-background", event));
+            }
+            if let Some(frame) = player.take_frame() {
+                let seq = player.frame_seq();
+                self.live_background_video.sync(ctx, Some(frame), seq);
+            }
+        }
+        let mut poster_done = false;
+        if let Some(player) = &mut self.preview_poster_player {
+            for _event in player.poll() {}
+            if let Some(frame) = player.take_frame() {
+                let seq = player.frame_seq();
+                self.preview_poster.sync(ctx, Some(frame), seq);
+                poster_done = true;
+            } else if matches!(
+                player.status,
+                PlayerStatus::Error(_) | PlayerStatus::Ended | PlayerStatus::Stopped
+            ) {
+                poster_done = true;
+            }
+        }
+        if poster_done {
+            if let Some(mut player) = self.preview_poster_player.take() {
+                player.close();
+            }
+        }
+        if let Some(player) = &mut self.live_media {
+            if let Some(view) = &live {
+                reconcile_player(
+                    player,
+                    if black_like {
+                        "paused"
+                    } else {
+                        &view.playback.status
+                    },
+                    view.playback.volume * master,
+                    view.playback.muted,
+                );
+            }
+        }
+        if let Some(player) = &mut self.live_audio {
+            if let Some(view) = &live {
+                reconcile_player(
+                    player,
+                    if black_like {
+                        "paused"
+                    } else {
+                        &view.audio_playback.status
+                    },
+                    view.audio_playback.volume * master,
+                    view.audio_playback.muted,
+                );
+            }
+        }
+        if let Some(player) = &mut self.live_background {
+            reconcile_player(
+                player,
+                if black_like { "paused" } else { "playing" },
+                0.0,
+                true,
+            );
+        }
+        if live.is_none() {
+            self.live_video.clear();
+            self.live_background_video.clear();
+        }
+
+        let mut needs_snapshot = false;
+        for (kind, event) in events {
+            match (kind, event) {
+                ("live-media", MediaEvent::Ended) => {
+                    if let Some(service) = self.service_ref() {
+                        let _ = service.report_media_ended();
+                    }
+                    needs_snapshot = true;
+                }
+                ("live-media", MediaEvent::Error(message)) => {
+                    if let Some(service) = self.service_ref() {
+                        let _ = service.report_media_error(&message);
+                    }
+                    self.toast(format!("Media Live: {message}"), ToastKind::Error);
+                    needs_snapshot = true;
+                }
+                ("live-audio", MediaEvent::Ended) => {
+                    if let Some(service) = self.service_ref() {
+                        let _ = service.report_audio_ended();
+                    }
+                    needs_snapshot = true;
+                }
+                ("live-audio", MediaEvent::Error(message)) => {
+                    if let Some(service) = self.service_ref() {
+                        let _ = service.report_audio_error(&message);
+                    }
+                    self.toast(format!("Audio Live: {message}"), ToastKind::Error);
+                    needs_snapshot = true;
+                }
+                ("live-background", MediaEvent::Error(message)) => {
+                    tracing::warn!("Live background media error: {message}");
+                }
+                _ => {}
+            }
+        }
+        if needs_snapshot {
+            self.refresh_snapshot();
+        }
+    }
+
+    fn update_transition_state(&mut self) {
+        let Some(control) = self.control.clone() else {
+            return;
+        };
+        let key = control
+            .live
+            .as_ref()
+            .map(|live| (live.item_id.clone(), live.slide_index));
+        if self.last_live_key != key {
+            self.last_live_key = key;
+            self.live_fade_duration_ms = if control.transition.kind == "fade" {
+                control.transition.duration_ms
+            } else {
+                0
+            };
+            self.live_fade_started = (self.live_fade_duration_ms > 0).then(Instant::now);
+        }
+    }
+
+    pub fn live_fade_alpha(&self) -> f32 {
+        if self.live_fade_duration_ms == 0 {
+            return 1.0;
+        }
+        let Some(started) = self.live_fade_started else {
+            return 1.0;
+        };
+        (started.elapsed().as_secs_f32() * 1000.0 / self.live_fade_duration_ms as f32)
+            .clamp(0.0, 1.0)
+    }
+
+    pub fn on_tick(&mut self, ctx: &egui::Context) {
+        if (self.applied_ui_scale - self.settings.ui_scale).abs() > 0.001 {
+            ctx.set_zoom_factor(self.settings.ui_scale);
+            self.applied_ui_scale = self.settings.ui_scale;
+        }
+        if self.dirty_songs {
+            self.reload_songs();
+        }
+        if self.dirty_media {
+            self.reload_media();
+        }
+        if self.dirty_backgrounds {
+            self.reload_backgrounds();
+        }
+        if self.dirty_schedules {
+            self.reload_schedules();
+        }
+        self.update_transition_state();
+        self.sync_media(ctx);
+        if self
+            .last_backup_check
+            .is_none_or(|at| at.elapsed() > Duration::from_secs(3600))
+        {
+            self.last_backup_check = Some(Instant::now());
+            if let Some(service) = self.service_ref() {
+                if let Err(error) = service.auto_backup_if_due() {
+                    tracing::warn!("Automatic backup check failed: {error}");
+                }
+            }
+        }
+        if self.live_fade_duration_ms > 0
+            && self.live_fade_started.is_some_and(|started| {
+                started.elapsed().as_millis() < self.live_fade_duration_ms as u128
+            })
+        {
+            ctx.request_repaint_after(Duration::from_millis(16));
+        }
+        if self.toast.is_some()
+            || self.live_media.is_some()
+            || self.live_audio.is_some()
+            || self.live_background.is_some()
+            || self.preview_poster_player.is_some()
+        {
+            ctx.request_repaint_after(Duration::from_millis(16));
+        }
+    }
+
+    pub fn set_stage_open(&mut self, open: bool) {
+        self.stage_open = open;
+        if open {
+            self.toast(
+                "Monitor panggung terbuka — tekan Esc untuk menutupnya.",
+                ToastKind::Info,
+            );
+        }
+    }
+
+    pub fn set_layout_locked(&mut self, locked: bool) {
+        if self.settings.layout_locked == locked {
+            return;
+        }
+        let previous = self.settings.layout_locked;
+        self.settings.layout_locked = locked;
+        if let Some(service) = self.service() {
+            match service.save_settings(self.settings.clone()) {
+                Ok(saved) => self.settings = saved,
+                Err(error) => {
+                    self.settings.layout_locked = previous;
+                    self.error(error);
+                    return;
+                }
+            }
+        }
+        self.toast(
+            if locked {
+                "Tata letak dikunci. Garis pemisah tidak dapat digeser."
+            } else {
+                "Tata letak bebas. Seret garis pemisah untuk mengatur kolom."
+            },
+            ToastKind::Info,
+        );
+    }
+
+    pub fn reset_layout(&mut self) {
+        self.layout_epoch = self.layout_epoch.wrapping_add(1);
+        if self.settings.layout_locked {
+            self.settings.layout_locked = false;
+            if let Some(service) = self.service() {
+                if let Err(error) = service.save_settings(self.settings.clone()) {
+                    self.error(error);
+                }
+            }
+        }
+        self.toast("Tata letak diatur ulang ke ukuran awal.", ToastKind::Info);
+    }
+
+    pub fn monitor_for_key(&self, key: Option<&str>) -> Option<&MonitorInfo> {
+        key.and_then(|key| self.monitors.iter().find(|m| m.key == key))
+            .or_else(|| self.monitors.iter().find(|m| !m.is_primary))
+            .or_else(|| self.monitors.first())
+    }
+
+    pub fn service_ref(&self) -> Option<&WorshipService> {
+        self.service.as_ref()
+    }
+}
+
+fn live_media_key(view: &PresentedView) -> Option<String> {
+    let media = view.media.as_ref()?;
+    if !matches!(media.kind.as_str(), "video" | "audio") {
+        return None;
+    }
+    Some(format!(
+        "{}|{}|{}|{}",
+        view.item_id, media.path, media.kind, media.loop_playback
+    ))
+}
+
+fn background_video_key(view: &PresentedView) -> Option<String> {
+    if view.background.kind != "video" {
+        return None;
+    }
+    view.background.asset_path.clone()
+}
+
+fn reconcile_player(player: &mut MediaPlayer, status: &str, volume: f32, muted: bool) {
+    if (player.volume - volume).abs() > 0.001 {
+        player.set_volume(volume);
+    }
+    if player.muted != muted {
+        player.set_muted(muted);
+    }
+    match status {
+        "playing" => {
+            if matches!(
+                player.status,
+                PlayerStatus::Ready | PlayerStatus::Paused | PlayerStatus::Stopped
+            ) {
+                player.play();
+            }
+        }
+        "paused" => {
+            if player.status == PlayerStatus::Playing {
+                player.pause();
+            }
+        }
+        "stopped" => {
+            if matches!(
+                player.status,
+                PlayerStatus::Playing | PlayerStatus::Paused | PlayerStatus::Ended
+            ) {
+                player.stop();
+            }
+        }
+        _ => {}
+    }
+}
+
+impl eframe::App for NativeApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        if let Some(fatal) = self.fatal.clone() {
+            egui::CentralPanel::default()
+                .frame(
+                    egui::Frame::NONE
+                        .fill(self.theme.palette.bg)
+                        .inner_margin(24.0),
+                )
+                .show(ui, |ui| {
+                    ui.heading("Anggur Baru Worship Deck tidak dapat dimulai");
+                    ui.add_space(10.0);
+                    ui.label(fatal);
+                    ui.add_space(16.0);
+                    if ui.button("Keluar").clicked() {
+                        std::process::exit(1);
+                    }
+                });
+            return;
+        }
+        self.on_tick(&ctx);
+        workspace::draw(self, ui);
+        crate::dialogs::show(self, &ctx);
+        if matches!(self.dialog, Dialog::None) && !ctx.egui_wants_keyboard_input() {
+            self.handle_shortcuts(&ctx);
+        }
+        self.process_actions();
+        if self.theme_dirty {
+            theme::apply(&ctx, &self.theme);
+            self.theme_dirty = false;
+        }
+        self.draw_toast(&ctx);
+        crate::outputs::show(self, &ctx);
+        ctx.request_repaint_after(Duration::from_millis(120));
+    }
+
+    fn on_exit(&mut self) {
+        if let Some(service) = &self.service {
+            service.shutdown();
+        }
+    }
+}
+
+impl NativeApp {
+    fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        let Some(control) = self.control.clone() else {
+            return;
+        };
+        let has_live = control.live.is_some();
+        let can_go_live = control.can_go_live;
+        let has_schedule = self.schedule.is_some();
+        let mode = control.mode;
+        let no_focus = ctx.memory(|memory| memory.focused().is_none());
+        let mut requested: Vec<AppAction> = Vec::new();
+        ctx.input_mut(|input| {
+            use egui::{Key, Modifiers};
+            if input.consume_key(Modifiers::NONE, Key::F7) {
+                self.audience_open = !self.audience_open;
+            }
+            if input.consume_key(Modifiers::NONE, Key::F8) {
+                let open = !self.stage_open;
+                self.set_stage_open(open);
+            }
+            if self.stage_open && input.consume_key(Modifiers::NONE, Key::Escape) {
+                self.set_stage_open(false);
+            }
+            if has_schedule && input.consume_key(Modifiers::CTRL, Key::S) {
+                requested.push(AppAction::SaveSchedule);
+            }
+            if has_live && input.consume_key(Modifiers::CTRL, Key::B) {
+                requested.push(AppAction::SetMode(if mode == OutputMode::Black {
+                    OutputMode::Normal
+                } else {
+                    OutputMode::Black
+                }));
+            }
+            if has_live && input.consume_key(Modifiers::CTRL, Key::C) {
+                requested.push(AppAction::SetMode(if mode == OutputMode::ClearText {
+                    OutputMode::Normal
+                } else {
+                    OutputMode::ClearText
+                }));
+            }
+            if has_live && input.consume_key(Modifiers::CTRL, Key::L) {
+                requested.push(AppAction::SetMode(if mode == OutputMode::Logo {
+                    OutputMode::Normal
+                } else {
+                    OutputMode::Logo
+                }));
+            }
+            if can_go_live && input.consume_key(Modifiers::NONE, Key::F5) {
+                requested.push(AppAction::GoLive);
+            }
+            if has_live && input.consume_key(Modifiers::NONE, Key::F6) {
+                requested.push(AppAction::StopLive);
+            }
+            if has_live {
+                if input.consume_key(Modifiers::NONE, Key::PageDown) {
+                    requested.push(AppAction::NextItem);
+                }
+                if input.consume_key(Modifiers::NONE, Key::PageUp) {
+                    requested.push(AppAction::PreviousItem);
+                }
+                if input.consume_key(Modifiers::NONE, Key::N)
+                    || input.consume_key(Modifiers::NONE, Key::ArrowDown)
+                {
+                    requested.push(AppAction::NextSlide);
+                }
+                if input.consume_key(Modifiers::NONE, Key::P)
+                    || input.consume_key(Modifiers::NONE, Key::ArrowUp)
+                {
+                    requested.push(AppAction::PreviousSlide);
+                }
+                if no_focus {
+                    if input.consume_key(Modifiers::NONE, Key::Space) {
+                        requested.push(AppAction::NextSlide);
+                    }
+                    if input.consume_key(Modifiers::NONE, Key::Backspace) {
+                        requested.push(AppAction::PreviousSlide);
+                    }
+                }
+                if input.consume_key(Modifiers::NONE, Key::Home) {
+                    requested.push(AppAction::FirstSlide);
+                }
+                if input.consume_key(Modifiers::NONE, Key::End) {
+                    requested.push(AppAction::LastSlide);
+                }
+                for (key, section) in [
+                    (Key::V, "verse"),
+                    (Key::C, "chorus"),
+                    (Key::B, "bridge"),
+                    (Key::T, "tag"),
+                    (Key::I, "intro"),
+                    (Key::E, "ending"),
+                    (Key::R, "pre_chorus"),
+                ] {
+                    if input.consume_key(Modifiers::NONE, key) {
+                        requested.push(AppAction::JumpSection(section.to_string()));
+                    }
+                }
+            }
+        });
+        for action in requested {
+            self.request(action);
+        }
+    }
+
+    fn draw_toast(&mut self, ctx: &egui::Context) {
+        let Some(toast) = &self.toast else { return };
+        if Instant::now() >= toast.until {
+            self.toast = None;
+            return;
+        }
+        let p = self.theme.palette;
+        let (fill, stroke) = match toast.kind {
+            ToastKind::Info => (p.panel_alt, p.blue),
+            ToastKind::Success => (p.panel_alt, p.ok),
+            ToastKind::Error => (p.panel_alt, p.danger),
+        };
+        egui::Area::new(egui::Id::unique("toast"))
+            .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -52.0])
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                egui::Frame::NONE
+                    .fill(fill)
+                    .stroke(egui::Stroke::new(1.0, stroke))
+                    .corner_radius(8.0)
+                    .inner_margin(egui::Margin::symmetric(16, 10))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.colored_label(
+                                stroke,
+                                match toast.kind {
+                                    ToastKind::Info => "●",
+                                    ToastKind::Success => "✓",
+                                    ToastKind::Error => "!",
+                                },
+                            );
+                            ui.label(egui::RichText::new(&toast.text).color(p.text));
+                        });
+                    });
+            });
+    }
+}
+
+fn initialize() -> Result<(WorshipService, AppSettings, StartupInfo, DataPaths), String> {
+    let paths = DataPaths::resolve().map_err(|e| e.to_string())?;
+    paths.ensure_dirs().map_err(|e| e.to_string())?;
+    worship_core::logging::init(&paths).map_err(|e| e.to_string())?;
+    let service = WorshipService::open(paths.clone()).map_err(|e| e.to_string())?;
+    let settings = service.settings().map_err(|e| e.to_string())?;
+    let startup = service.startup_info().map_err(|e| e.to_string())?;
+    if let Err(error) = service.auto_backup_if_due() {
+        tracing::warn!("Automatic backup failed: {error}");
+    }
+    Ok((service, settings, startup, paths))
+}

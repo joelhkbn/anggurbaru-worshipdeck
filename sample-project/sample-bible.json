@@ -1,0 +1,61 @@
+{
+  "books": [
+    {
+      "aliases": [
+        "Yoh",
+        "John"
+      ],
+      "canon_order": 43,
+      "chapters": [
+        {
+          "chapter": 3,
+          "verses": [
+            {
+              "text": "Ini adalah teks contoh ayat enam belas untuk demonstrasi aplikasi. Bukan kutipan Alkitab.",
+              "verse": 16
+            },
+            {
+              "text": "Ini adalah teks contoh ayat tujuh belas untuk demonstrasi aplikasi.",
+              "verse": 17
+            },
+            {
+              "text": "Ini adalah teks contoh ayat delapan belas untuk demonstrasi aplikasi.",
+              "verse": 18
+            }
+          ]
+        }
+      ],
+      "code": "JHN",
+      "name": "Yohanes"
+    },
+    {
+      "aliases": [
+        "Rom",
+        "Romans"
+      ],
+      "canon_order": 45,
+      "chapters": [
+        {
+          "chapter": 8,
+          "verses": [
+            {
+              "text": "Ini adalah teks contoh ayat dua puluh delapan untuk demonstrasi aplikasi.",
+              "verse": 28
+            }
+          ]
+        }
+      ],
+      "code": "ROM",
+      "name": "Roma"
+    }
+  ],
+  "format_version": 1,
+  "translation": {
+    "code": "DEMO",
+    "copyright": "Konten contoh original milik proyek Anggur Baru Worship Deck",
+    "language": "id",
+    "license": "Public Domain (data dummy untuk demonstrasi)",
+    "name": "Alkitab Contoh (bukan terjemahan resmi)",
+    "source": "Sample project Anggur Baru Worship Deck"
+  }
+}

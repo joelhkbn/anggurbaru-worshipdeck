@@ -1,0 +1,182 @@
+use std::path::{Path, PathBuf};
+use worship_core::error::{AppError, AppResult};
+use worship_core::models::MonitorInfo;
+
+use windows::core::{BOOL, PCWSTR};
+use windows::Win32::Foundation::{LPARAM, RECT};
+use windows::Win32::Graphics::Gdi::{
+    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW,
+};
+use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::WindowsAndMessaging::{
+    FindWindowW, GetWindowThreadProcessId, SetWindowPos, HWND_TOPMOST, MONITORINFOF_PRIMARY,
+    SWP_NOACTIVATE, SWP_SHOWWINDOW,
+};
+
+unsafe extern "system" fn enumerate_monitor(
+    monitor: HMONITOR,
+    _hdc: HDC,
+    _rect: *mut RECT,
+    data: LPARAM,
+) -> BOOL {
+    let monitors = unsafe { &mut *(data.0 as *mut Vec<HMONITOR>) };
+    monitors.push(monitor);
+    BOOL(1)
+}
+
+pub fn list_monitors() -> AppResult<Vec<MonitorInfo>> {
+    let mut handles: Vec<HMONITOR> = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(
+            None,
+            None,
+            Some(enumerate_monitor),
+            LPARAM(&mut handles as *mut _ as isize),
+        );
+    }
+    if handles.is_empty() {
+        return Err(AppError::msg(
+            "Tidak ada monitor yang terdeteksi. Sambungkan layar lalu coba lagi.",
+        ));
+    }
+    let mut monitors = Vec::new();
+    for handle in handles {
+        let mut info = MONITORINFOEXW::default();
+        info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        if !unsafe { GetMonitorInfoW(handle, &mut info.monitorInfo) }.as_bool() {
+            continue;
+        }
+        let mut dpi_x = 96u32;
+        let mut dpi_y = 96u32;
+        let _ = unsafe { GetDpiForMonitor(handle, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) };
+        let device = String::from_utf16_lossy(
+            &info.szDevice[..info
+                .szDevice
+                .iter()
+                .position(|c| *c == 0)
+                .unwrap_or(info.szDevice.len())],
+        );
+        let short = device.strip_prefix(r"\\.\").unwrap_or(&device);
+        let width =
+            (info.monitorInfo.rcMonitor.right - info.monitorInfo.rcMonitor.left).max(0) as u32;
+        let height =
+            (info.monitorInfo.rcMonitor.bottom - info.monitorInfo.rcMonitor.top).max(0) as u32;
+        let x = info.monitorInfo.rcMonitor.left;
+        let y = info.monitorInfo.rcMonitor.top;
+        monitors.push(MonitorInfo {
+            key: format!("{}|{}x{}|{},{}", device, width, height, x, y),
+            name: format!("{} ({}×{})", short, width, height),
+            width,
+            height,
+            x,
+            y,
+            scale_factor: (dpi_x as f64 / 96.0).max(0.5),
+            is_primary: info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0,
+        });
+    }
+    if monitors.is_empty() {
+        return Err(AppError::msg(
+            "Informasi monitor tidak dapat dibaca. Periksa konfigurasi layar Windows.",
+        ));
+    }
+    Ok(monitors)
+}
+
+/// Raises a fullscreen output window above the Windows taskbar. The viewport
+/// is already borderless and monitor-sized; this only fixes z-order without
+/// changing styles or triggering a winit fullscreen transition.
+pub fn raise_output_window(title: &str, monitor: &MonitorInfo) -> bool {
+    let wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+    let Ok(hwnd) = (unsafe { FindWindowW(None, PCWSTR(wide.as_ptr())) }) else {
+        return false;
+    };
+    if hwnd.0.is_null() {
+        return false;
+    }
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    if pid != unsafe { GetCurrentProcessId() } {
+        return false;
+    }
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            monitor.x,
+            monitor.y,
+            monitor.width as i32,
+            monitor.height as i32,
+            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        )
+    }
+    .is_ok()
+}
+
+pub fn reveal_in_explorer(path: &Path) -> AppResult<()> {
+    std::process::Command::new("explorer")
+        .arg(path)
+        .spawn()
+        .map_err(|e| AppError::msg(format!("Tidak dapat membuka folder di Explorer: {e}")))?;
+    Ok(())
+}
+
+pub fn pick_files(title: &str) -> Option<Vec<PathBuf>> {
+    rfd::FileDialog::new()
+        .set_title(title)
+        .add_filter(
+            "Media yang didukung",
+            &[
+                "png", "jpg", "jpeg", "webp", "bmp", "mp4", "m4v", "mov", "mp3", "wav", "m4a",
+                "aac",
+            ],
+        )
+        .add_filter("Gambar", &["png", "jpg", "jpeg", "webp", "bmp"])
+        .add_filter("Video", &["mp4", "m4v", "mov"])
+        .add_filter("Audio", &["mp3", "wav", "m4a", "aac"])
+        .pick_files()
+}
+
+pub fn pick_file(title: &str, filter_name: &str, extensions: &[&str]) -> Option<PathBuf> {
+    rfd::FileDialog::new()
+        .set_title(title)
+        .add_filter(filter_name, extensions)
+        .pick_file()
+}
+
+pub fn pick_folder(title: &str) -> Option<PathBuf> {
+    rfd::FileDialog::new().set_title(title).pick_folder()
+}
+
+pub fn save_file(
+    title: &str,
+    file_name: &str,
+    filter_name: &str,
+    extensions: &[&str],
+) -> Option<PathBuf> {
+    rfd::FileDialog::new()
+        .set_title(title)
+        .set_file_name(file_name)
+        .add_filter(filter_name, extensions)
+        .save_file()
+}
+
+pub fn bundled_bible_path(code: &str) -> Option<PathBuf> {
+    if !code.chars().all(|ch| ch.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let file_name = format!("{}.json", code.to_ascii_uppercase());
+    let mut candidates = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("bibles").join(&file_name));
+        }
+    }
+    candidates.push(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("bibles")
+            .join(&file_name),
+    );
+    candidates.into_iter().find(|path| path.is_file())
+}

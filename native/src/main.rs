@@ -1,0 +1,82 @@
+mod app;
+mod assets;
+mod dialogs;
+mod dialogs_extra;
+mod media;
+mod outputs;
+mod platform;
+mod render;
+mod theme;
+mod workspace;
+
+use app::NativeApp;
+use eframe::egui;
+
+fn window_icon() -> std::sync::Arc<egui::IconData> {
+    match image::load_from_memory(include_bytes!("../assets/icon.png")) {
+        Ok(image) => {
+            let rgba = image.to_rgba8();
+            let (width, height) = rgba.dimensions();
+            std::sync::Arc::new(egui::IconData {
+                rgba: rgba.into_raw(),
+                width,
+                height,
+            })
+        }
+        Err(_) => std::sync::Arc::new(egui::IconData::default()),
+    }
+}
+
+fn main() -> eframe::Result {
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(index) = args.iter().position(|arg| arg == "--probe-media") {
+        let Some(path) = args.get(index + 1) else {
+            eprintln!("usage: worship-deck-native --probe-media <file> [frame-out.png]");
+            std::process::exit(2);
+        };
+        match media::probe(path, 8.0) {
+            Ok((frames, audio, duration)) => {
+                println!(
+                    "decoded frames={frames} audio={audio} duration_ms={:?}",
+                    duration
+                );
+                let mut player = media::MediaPlayer::start(path, true, true, 0.0, false);
+                let started = std::time::Instant::now();
+                while started.elapsed().as_secs_f32() < 3.0 {
+                    for _event in player.poll() {}
+                    if let Some(frame) = player.take_frame() {
+                        if let Some(out) = args.get(index + 2) {
+                            if let Err(error) = media::save_frame_png(&frame, out) {
+                                eprintln!("frame save failed: {error}");
+                                std::process::exit(1);
+                            }
+                        }
+                        player.close();
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                std::process::exit(0);
+            }
+            Err(error) => {
+                eprintln!("probe failed: {error}");
+                std::process::exit(1);
+            }
+        }
+    }
+
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("Anggur Baru Worship Deck")
+            .with_inner_size([1280.0, 800.0])
+            .with_min_inner_size([940.0, 580.0])
+            .with_icon(window_icon()),
+        renderer: eframe::Renderer::Wgpu,
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Anggur Baru Worship Deck",
+        options,
+        Box::new(|cc| Ok(Box::new(NativeApp::new(cc)))),
+    )
+}

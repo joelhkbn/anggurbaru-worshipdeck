@@ -1,0 +1,150 @@
+{
+  "format": "anggur-baru-song-bundle",
+  "formatVersion": 1,
+  "exportedAt": "2026-10-30T10:34:45.037Z",
+  "appVersion": "1.0.0",
+  "songs": [
+    {
+      "title": "Fajar Baru (Contoh)",
+      "altTitle": "Fajar Baru (Contoh) (Demo)",
+      "author": "Tim Contoh Anggur Baru",
+      "copyright": "Original demo content - public domain",
+      "ccliLicense": null,
+      "ccliSongNo": null,
+      "songNumber": "DEMO-1",
+      "notes": "Lagu contoh original; bukan lirik berhak cipta.",
+      "style": {
+        "fontFamily": null,
+        "fontSizePx": null,
+        "bold": null,
+        "italic": null,
+        "underline": null,
+        "color": null,
+        "outline": null,
+        "shadow": null,
+        "align": null,
+        "valign": null,
+        "backgroundColor": null
+      },
+      "favorite": true,
+      "slides": [
+        {
+          "tagType": "verse",
+          "tagLabel": "Verse 1",
+          "content": "Pagi baru mulai bernyanyi\nHarapan bangkit di dalam hati",
+          "style": {
+            "fontFamily": null,
+            "fontSizePx": null,
+            "bold": null,
+            "italic": null,
+            "underline": null,
+            "color": null,
+            "outline": null,
+            "shadow": null,
+            "align": null,
+            "valign": null,
+            "backgroundColor": null
+          }
+        },
+        {
+          "tagType": "chorus",
+          "tagLabel": "Chorus",
+          "content": "Kita bersyukur bersama\nDalam kasih yang nyata",
+          "style": {
+            "fontFamily": null,
+            "fontSizePx": null,
+            "bold": null,
+            "italic": null,
+            "underline": null,
+            "color": null,
+            "outline": null,
+            "shadow": null,
+            "align": null,
+            "valign": null,
+            "backgroundColor": null
+          }
+        },
+        {
+          "tagType": "bridge",
+          "tagLabel": "Bridge",
+          "content": "Langkah kita teguh\nMembawa terang bagi sesama",
+          "style": {
+            "fontFamily": null,
+            "fontSizePx": null,
+            "bold": null,
+            "italic": null,
+            "underline": null,
+            "color": null,
+            "outline": null,
+            "shadow": null,
+            "align": null,
+            "valign": null,
+            "backgroundColor": null
+          }
+        }
+      ]
+    },
+    {
+      "title": "Sinar Kasih (Contoh)",
+      "altTitle": "Sinar Kasih (Contoh) (Demo)",
+      "author": "Tim Contoh Anggur Baru",
+      "copyright": "Original demo content - public domain",
+      "ccliLicense": null,
+      "ccliSongNo": null,
+      "songNumber": "DEMO-2",
+      "notes": "Lagu contoh original; bukan lirik berhak cipta.",
+      "style": {
+        "fontFamily": null,
+        "fontSizePx": null,
+        "bold": null,
+        "italic": null,
+        "underline": null,
+        "color": null,
+        "outline": null,
+        "shadow": null,
+        "align": null,
+        "valign": null,
+        "backgroundColor": null
+      },
+      "favorite": false,
+      "slides": [
+        {
+          "tagType": "verse",
+          "tagLabel": "Verse 1",
+          "content": "Sinar kasih menerangi jalan\nMembawa damai di setiap hati",
+          "style": {
+            "fontFamily": null,
+            "fontSizePx": null,
+            "bold": null,
+            "italic": null,
+            "underline": null,
+            "color": null,
+            "outline": null,
+            "shadow": null,
+            "align": null,
+            "valign": null,
+            "backgroundColor": null
+          }
+        },
+        {
+          "tagType": "chorus",
+          "tagLabel": "Chorus",
+          "content": "Bersama kita melangkah\nDalam terang yang abadi",
+          "style": {
+            "fontFamily": null,
+            "fontSizePx": null,
+            "bold": null,
+            "italic": null,
+            "underline": null,
+            "color": null,
+            "outline": null,
+            "shadow": null,
+            "align": null,
+            "valign": null,
+            "backgroundColor": null
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+/target/
+/installer/*.exe
+/installer/*.zip
+*.log
+.DS_Store
+.vs/
+.env
+test-results/
+reports/

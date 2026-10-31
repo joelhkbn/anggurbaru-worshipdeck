@@ -1,0 +1,31 @@
+[package]
+name = "worship-deck-native"
+version = "2.0.0"
+edition = "2021"
+rust-version = "1.85"
+
+[[bin]]
+name = "worship-deck-native"
+path = "src/main.rs"
+
+[dependencies]
+worship_core = { path = "../core" }
+eframe = { version = "0.37", default-features = false, features = ["wgpu", "default_fonts", "clipboard"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp"] }
+rfd = "0.17"
+cpal = "0.15"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_MediaFoundation",
+    "Win32_Media_KernelStreaming",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+] }
+tracing = "0.1"
+chrono = "0.4"
+

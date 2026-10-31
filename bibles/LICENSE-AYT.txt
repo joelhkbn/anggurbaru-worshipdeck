@@ -1,0 +1,20 @@
+AYT — Alkitab Yang Terbuka
+Copyright © 2011–2024 YLSA-AYT (Yayasan Lembaga SABDA / YLSA)
+
+Sumber:
+- https://ebible.org/find/details.php?id=indayt
+- https://ayt.co
+- https://ylsa.org
+
+Ketentuan yang dicantumkan penyedia:
+Teks AYT berhak cipta untuk menjaga dan melindungi kualitas teks.
+Penggunaan dan distribusi non-komersial diizinkan dengan atribusi kepada YLSA-AYT.
+Derivatif dalam bentuk, format, media, dan tools dinyatakan dengan Creative Commons
+(Credit/BY, Non-Commercial/NC, ShareAlike/SA) oleh pemilik.
+Tautan lisensi yang disediakan penyedia: https://creativecommons.org/licenses/by-nc/4.0/
+Tidak untuk penggunaan komersial.
+
+Paket AYT.json dalam folder ini hanya mengubah format data (VPL -> JSON) dan tidak
+mengubah kata-kata ayat. Nama "Alkitab Yang Terbuka" dan "AYT" adalah merek pemiliknya.
+
+Untuk pertanyaan lisensi, hubungi YLSA melalui https://ylsa.org.
