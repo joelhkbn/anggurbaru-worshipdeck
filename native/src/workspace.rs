@@ -13,8 +13,10 @@ use eframe::egui::{
 use worship_core::models::{BibleVersionSummary, ScheduleItem, ScriptureResult};
 use worship_core::presentation::OutputMode;
 use worship_core::presentation::{
-    resource_media_preview_id, resource_scripture_preview_id, resource_song_preview_id,
+    is_resource_preview_id, resource_media_preview_id, resource_scripture_preview_id,
+    resource_song_preview_id,
 };
+use worship_core::scripture::BibleChapterView;
 
 pub fn draw(app: &mut NativeApp, ui: &mut Ui) {
     let p = app.theme.palette;
@@ -1108,12 +1110,7 @@ fn draw_resources(app: &mut NativeApp, ui: &mut Ui) {
     ui.add_space(4.0);
     match app.resource_tab {
         ResourceTab::Songs => draw_songs(app, ui),
-        ResourceTab::Scriptures => {
-            egui::ScrollArea::vertical()
-                .id_salt("scripture-panel")
-                .auto_shrink([false, false])
-                .show(ui, |ui| draw_scriptures(app, ui));
-        }
+        ResourceTab::Scriptures => draw_scriptures(app, ui),
     }
 }
 
@@ -1307,22 +1304,39 @@ fn draw_songs(app: &mut NativeApp, ui: &mut Ui) {
         app.request(AppAction::AddSong(id));
     }
     if let Some(id) = preview_double {
-        if app.allow_resource_double_click(&format!("song:{id}")) {
-            let current = app
-                .control
-                .as_ref()
-                .and_then(|control| control.preview.as_ref())
-                .map(|view| view.item_id.clone());
-            if current.as_deref() == Some(resource_song_preview_id(&id).as_str()) {
-                app.request(AppAction::GoLive);
+        let current = app
+            .control
+            .as_ref()
+            .and_then(|control| control.preview.as_ref())
+            .map(|view| view.item_id.clone());
+        let go_live = current.as_deref() == Some(resource_song_preview_id(&id).as_str());
+        let key = format!("song:{id}");
+        if go_live || app.allow_resource_double_click(&key) {
+            app.request(if go_live {
+                AppAction::GoLive
             } else {
-                app.request(AppAction::PreviewSong(id));
-            }
+                AppAction::PreviewSong(id)
+            });
         }
     }
 }
 
 fn draw_scriptures(app: &mut NativeApp, ui: &mut Ui) {
+    if app.bible_versions.is_empty() {
+        draw_scripture_body(app, ui);
+        return;
+    }
+    egui::Panel::bottom("scripture-dock")
+        .frame(Frame::NONE.inner_margin(Margin::symmetric(0, 2)))
+        .show_separator_line(true)
+        .show(ui, |ui| draw_scripture_dock(app, ui));
+    egui::ScrollArea::vertical()
+        .id_salt("scripture-panel")
+        .auto_shrink([false, false])
+        .show(ui, |ui| draw_scripture_body(app, ui));
+}
+
+fn draw_scripture_body(app: &mut NativeApp, ui: &mut Ui) {
     let p = app.theme.palette;
     if app.bible_versions.is_empty() {
         ui.add_space(16.0);
@@ -1362,7 +1376,7 @@ fn draw_scriptures(app: &mut NativeApp, ui: &mut Ui) {
     let primary_version = versions.iter().find(|version| version.id == primary_id);
 
     ui.horizontal_wrapped(|ui| {
-        let width = (ui.available_width() - 150.0).clamp(150.0, 280.0);
+        let width = (ui.available_width() - 210.0).clamp(120.0, 280.0);
         egui::ComboBox::from_id_salt("bible-version")
             .selected_text(
                 primary_version
@@ -1379,14 +1393,17 @@ fn draw_scriptures(app: &mut NativeApp, ui: &mut Ui) {
                         )
                         .clicked()
                     {
+                        let changed = app.selected_bible_id.as_deref() != Some(version.id.as_str());
                         app.selected_bible_id = Some(version.id.clone());
-                        app.scripture_result = None;
-                        app.scripture_compare_result = None;
                         if app.scripture_compare_id.as_deref() == Some(version.id.as_str()) {
                             app.scripture_compare_id = versions
                                 .iter()
                                 .find(|other| other.id != version.id)
                                 .map(|other| other.id.clone());
+                        }
+                        if changed {
+                            app.reset_scripture_view();
+                            app.run_scripture_search();
                         }
                     }
                 }
@@ -1394,90 +1411,228 @@ fn draw_scriptures(app: &mut NativeApp, ui: &mut Ui) {
         if ui.button("Impor…").clicked() {
             import_bible_file(app);
         }
+        let mut compare = app.scripture_compare;
+        let mut compare_changed = false;
+        ui.menu_button(RichText::new("Opsi ▾").size(11.0), |ui| {
+            if versions.len() > 1 {
+                if ui
+                    .add(egui::Checkbox::new(&mut compare, "Bandingkan"))
+                    .on_hover_text("Tampilkan dua versi Alkitab sekaligus")
+                    .changed()
+                {
+                    compare_changed = true;
+                }
+                if compare {
+                    let compare_id = app
+                        .scripture_compare_id
+                        .clone()
+                        .filter(|id| id != &primary_id)
+                        .or_else(|| {
+                            versions
+                                .iter()
+                                .find(|version| version.id != primary_id)
+                                .map(|version| version.id.clone())
+                        });
+                    app.scripture_compare_id = compare_id.clone();
+                    if let Some(version) = compare_id
+                        .as_deref()
+                        .and_then(|id| versions.iter().find(|version| version.id == id))
+                    {
+                        egui::ComboBox::from_id_salt("bible-version-compare")
+                            .selected_text(&version.name)
+                            .width(150.0)
+                            .show_ui(ui, |ui| {
+                                for other in versions.iter().filter(|other| other.id != primary_id)
+                                {
+                                    if ui
+                                        .selectable_label(
+                                            Some(&other.id) == app.scripture_compare_id.as_ref(),
+                                            &other.name,
+                                        )
+                                        .clicked()
+                                    {
+                                        app.scripture_compare_id = Some(other.id.clone());
+                                        app.refresh_scripture_compare();
+                                    }
+                                }
+                            });
+                        bible_attribution_line(ui, version, &p);
+                    }
+                }
+                ui.separator();
+            }
+            ui.checkbox(&mut app.scripture_show_reference, "Tampilkan referensi");
+            ui.checkbox(&mut app.scripture_split, "Beberapa ayat/slide");
+            if app.scripture_split {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Ayat per slide").size(10.0));
+                    ui.add(
+                        egui::DragValue::new(&mut app.scripture_verses_per_slide)
+                            .range(1..=10)
+                            .speed(0.1),
+                    );
+                });
+            }
+        });
+        if compare_changed {
+            app.scripture_compare = compare;
+            if compare {
+                let current = app.scripture_compare_id.clone();
+                if current.as_deref().is_none_or(|id| id == primary_id) {
+                    app.scripture_compare_id = versions
+                        .iter()
+                        .find(|version| version.id != primary_id)
+                        .map(|version| version.id.clone());
+                }
+                app.refresh_scripture_compare();
+            } else {
+                app.scripture_compare_result = None;
+                app.scripture_compare_note = None;
+            }
+        }
     });
     if let Some(version) = primary_version {
         bible_attribution_line(ui, version, &p);
     }
 
-    if versions.len() > 1 {
-        let mut compare = app.scripture_compare;
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add(egui::Checkbox::new(&mut compare, "Bandingkan"))
-                .on_hover_text("Tampilkan dua versi Alkitab sekaligus")
-                .changed()
-            {
-                app.scripture_compare = compare;
-                app.scripture_compare_result = None;
-                if compare {
-                    let current = app.scripture_compare_id.clone();
-                    if current.as_deref().is_none_or(|id| id == primary_id) {
-                        app.scripture_compare_id = versions
-                            .iter()
-                            .find(|version| version.id != primary_id)
-                            .map(|version| version.id.clone());
-                    }
-                }
-            }
-            if app.scripture_compare {
-                let compare_id = app
-                    .scripture_compare_id
-                    .clone()
-                    .filter(|id| id != &primary_id)
-                    .or_else(|| {
-                        versions
-                            .iter()
-                            .find(|version| version.id != primary_id)
-                            .map(|version| version.id.clone())
-                    });
-                app.scripture_compare_id = compare_id.clone();
-                if let Some(version) = compare_id
-                    .as_deref()
-                    .and_then(|id| versions.iter().find(|version| version.id == id))
-                {
-                    egui::ComboBox::from_id_salt("bible-version-compare")
-                        .selected_text(&version.name)
-                        .width(130.0)
-                        .show_ui(ui, |ui| {
-                            for other in versions.iter().filter(|other| other.id != primary_id) {
-                                if ui
-                                    .selectable_label(
-                                        Some(&other.id) == app.scripture_compare_id.as_ref(),
-                                        &other.name,
-                                    )
-                                    .clicked()
-                                {
-                                    app.scripture_compare_id = Some(other.id.clone());
-                                    app.scripture_compare_result = None;
-                                }
-                            }
-                        });
-                }
-            }
-        });
-        if app.scripture_compare {
-            if let Some(version) = app
-                .scripture_compare_id
-                .as_deref()
-                .and_then(|id| versions.iter().find(|version| version.id == id))
-            {
-                bible_attribution_line(ui, version, &p);
-            }
-        }
-    }
-
-    ui.horizontal(|ui| {
-        let search_width = (ui.available_width() - 72.0).max(80.0);
-        let response = ui.add(
-            egui::TextEdit::singleline(&mut app.scripture_reference)
-                .hint_text("Yohanes 3:16")
-                .desired_width(search_width),
+    ui.add_space(2.0);
+    let Some(view) = app.scripture_chapter.clone() else {
+        ui.add_space(8.0);
+        ui.label(
+            RichText::new(if app.scripture_reference.trim().is_empty() {
+                "Ketik referensi (mis. Yohanes 3:16) atau kata kunci untuk mencari."
+            } else {
+                "Belum ada pasal yang ditampilkan."
+            })
+            .small()
+            .color(p.faint),
         );
-        let enter = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        if ui.button("Cari").clicked() || enter {
-            app.lookup_scripture();
+        return;
+    };
+    let mut nav = 0i64;
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .add_enabled(
+                view.chapter > 1,
+                Button::new(RichText::new("‹").size(13.0))
+                    .frame(false)
+                    .min_size(Vec2::new(22.0, 18.0)),
+            )
+            .on_hover_text("Pasal sebelumnya")
+            .clicked()
+        {
+            nav = -1;
+        }
+        ui.label(
+            RichText::new(format!("{} {}", view.book_name, view.chapter))
+                .size(12.0)
+                .strong()
+                .color(p.accent),
+        );
+        ui.label(
+            RichText::new(format!("dari {}", view.chapter_count))
+                .size(9.0)
+                .color(p.faint),
+        );
+        if ui
+            .add_enabled(
+                view.chapter < view.chapter_count,
+                Button::new(RichText::new("›").size(13.0))
+                    .frame(false)
+                    .min_size(Vec2::new(22.0, 18.0)),
+            )
+            .on_hover_text("Pasal berikutnya")
+            .clicked()
+        {
+            nav = 1;
+        }
+        if view.query.is_some() {
+            ui.label(
+                RichText::new("• kata kunci disorot")
+                    .size(9.0)
+                    .color(p.muted),
+            );
         }
     });
+    if app.scripture_compare {
+        if let Some(compare) = app.scripture_compare_result.clone() {
+            draw_bible_compare_inline(ui, &compare, &p);
+        } else if let Some(note) = app.scripture_compare_note.clone() {
+            ui.label(RichText::new(note).small().color(p.warning));
+        }
+    }
+    if nav != 0 {
+        app.navigate_scripture_chapter(nav);
+        return;
+    }
+    ui.add_space(2.0);
+    draw_bible_chapter(app, ui, &view, &p);
+}
+
+fn draw_scripture_dock(app: &mut NativeApp, ui: &mut Ui) {
+    let p = app.theme.palette;
+    let mut search_changed = false;
+    let mut submit = false;
+    let mut jump = None;
+    ui.horizontal(|ui| {
+        let has_matches = !app.scripture_matches.is_empty();
+        let reserved = if has_matches { 120.0 } else { 64.0 };
+        let search_width = (ui.available_width() - reserved).max(80.0);
+        let response = ui.add(
+            egui::TextEdit::singleline(&mut app.scripture_reference)
+                .hint_text("Yohanes 3:16 atau kata kunci")
+                .desired_width(search_width),
+        );
+        search_changed = response.changed();
+        submit = (response.has_focus() || response.lost_focus())
+            && ui.input(|i| i.key_pressed(egui::Key::Enter))
+            || ui
+                .button("Cari")
+                .on_hover_text("Cari referensi atau kata kunci secara langsung")
+                .clicked();
+        if has_matches {
+            let total = app.scripture_matches.len();
+            let index = app.scripture_match_index.min(total - 1);
+            if ui
+                .add_enabled(
+                    index > 0,
+                    Button::new(RichText::new("‹").size(13.0))
+                        .frame(false)
+                        .min_size(Vec2::new(22.0, 18.0)),
+                )
+                .on_hover_text("Hasil pencarian sebelumnya")
+                .clicked()
+            {
+                jump = Some(index - 1);
+            }
+            ui.label(
+                RichText::new(format!("{}/{}", index + 1, total))
+                    .size(9.0)
+                    .color(p.muted),
+            );
+            if ui
+                .add_enabled(
+                    index + 1 < total,
+                    Button::new(RichText::new("›").size(13.0))
+                        .frame(false)
+                        .min_size(Vec2::new(22.0, 18.0)),
+                )
+                .on_hover_text("Hasil pencarian berikutnya")
+                .clicked()
+            {
+                jump = Some(index + 1);
+            }
+        }
+    });
+    if search_changed {
+        app.request_scripture_search();
+    }
+    if submit {
+        app.run_scripture_search();
+    }
+    if let Some(index) = jump {
+        app.jump_scripture_match(index);
+    }
     ui.horizontal_wrapped(|ui| {
         if ui
             .add_enabled(
@@ -1534,76 +1689,26 @@ fn draw_scriptures(app: &mut NativeApp, ui: &mut Ui) {
         {
             app.dialog = Dialog::BibleCompare;
         }
-    });
-    ui.horizontal_wrapped(|ui| {
-        ui.checkbox(&mut app.scripture_show_reference, "Tampilkan referensi");
-        ui.checkbox(&mut app.scripture_split, "Beberapa ayat/slide");
-        if app.scripture_split {
-            ui.add(
-                egui::DragValue::new(&mut app.scripture_verses_per_slide)
-                    .range(1..=10)
-                    .speed(0.1),
-            );
-        }
-    });
-    ui.add_space(2.0);
-    let current_preview_id = app
-        .control
-        .as_ref()
-        .and_then(|control| control.preview.as_ref())
-        .map(|view| view.item_id.clone());
-    let mut preview_action: Option<AppAction> = None;
-    if let Some(result) = app.scripture_result.clone() {
-        if let Some(compare) = app.scripture_compare_result.clone() {
-            if ui.available_width() >= 520.0 {
-                ui.columns(2, |columns| {
-                    draw_bible_result(
-                        &mut columns[0],
-                        &result,
-                        &p,
-                        current_preview_id.as_deref(),
-                        &mut preview_action,
-                    );
-                    let mut no_action = None;
-                    draw_bible_result(&mut columns[1], &compare, &p, None, &mut no_action);
-                });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let notice = app.scripture_notice.clone();
+            let (label, color) = if let Some(notice) = notice {
+                (Some(notice), p.warning)
+            } else if let Some(result) = app.scripture_result.as_ref() {
+                (Some(format!("Terpilih: {}", result.reference)), p.muted)
             } else {
-                draw_bible_result(
-                    ui,
-                    &result,
-                    &p,
-                    current_preview_id.as_deref(),
-                    &mut preview_action,
-                );
-                ui.separator();
-                let mut no_action = None;
-                draw_bible_result(ui, &compare, &p, None, &mut no_action);
+                (
+                    app.scripture_chapter
+                        .as_ref()
+                        .map(|view| format!("{} {}", view.book_name, view.chapter)),
+                    p.muted,
+                )
+            };
+            if let Some(label) = label {
+                ui.add(egui::Label::new(RichText::new(&label).size(9.0).color(color)).truncate())
+                    .on_hover_text(label);
             }
-        } else {
-            draw_bible_result(
-                ui,
-                &result,
-                &p,
-                current_preview_id.as_deref(),
-                &mut preview_action,
-            );
-        }
-    } else {
-        ui.add_space(8.0);
-        ui.label(
-            RichText::new("Cari ayat, lalu tekan Pratinjau atau + Jadwal.")
-                .small()
-                .color(p.faint),
-        );
-    }
-    if let Some(action) = preview_action {
-        if let Some(result) = app.scripture_result.as_ref() {
-            let key = format!("scripture:{}:{}", result.version_id, result.reference);
-            if app.allow_resource_double_click(&key) {
-                app.request(action);
-            }
-        }
-    }
+        });
+    });
 }
 
 fn bible_attribution_line(ui: &mut Ui, version: &BibleVersionSummary, p: &theme::Palette) {
@@ -1636,58 +1741,193 @@ fn bible_attribution_line(ui: &mut Ui, version: &BibleVersionSummary, p: &theme:
     });
 }
 
-fn draw_bible_result(
+fn draw_bible_chapter(
+    app: &mut NativeApp,
     ui: &mut Ui,
-    result: &ScriptureResult,
+    view: &BibleChapterView,
     p: &theme::Palette,
-    current_preview_id: Option<&str>,
-    action: &mut Option<AppAction>,
 ) {
-    let preview_id = resource_scripture_preview_id(&result.version_id, &result.reference);
-    let mut activate = |response: egui::Response| {
-        if response.double_clicked() {
-            *action = Some(if current_preview_id == Some(preview_id.as_str()) {
+    let selected = app.scripture_selected.clone();
+    let scroll_to = app.scripture_scroll_to.take();
+    let current_preview_id = app
+        .control
+        .as_ref()
+        .and_then(|control| control.preview.as_ref())
+        .map(|preview| preview.item_id.clone());
+    let width = (ui.available_width() - 34.0).max(80.0);
+    let mut clicked: Option<i64> = None;
+    let mut activate: Option<(i64, bool)> = None;
+    let mut scrolled = false;
+    for verse in &view.verses {
+        let is_selected = selected.contains(&verse.verse);
+        Frame::NONE
+            .fill(if is_selected {
+                p.selection
+            } else {
+                Color32::TRANSPARENT
+            })
+            .inner_margin(Margin::symmetric(4, 3))
+            .corner_radius(3.0)
+            .show(ui, |ui| {
+                ui.horizontal_top(|ui| {
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(22.0, 15.0),
+                        Layout::top_down(Align::RIGHT),
+                        |ui| {
+                            ui.label(
+                                RichText::new(verse.verse.to_string())
+                                    .size(9.0)
+                                    .color(if is_selected { p.accent } else { p.faint }),
+                            );
+                        },
+                    );
+                    let job = bible_verse_job(
+                        &verse.text,
+                        view.query.as_deref(),
+                        11.5,
+                        p.text,
+                        p.accent,
+                        width,
+                    );
+                    let response = ui
+                        .add(egui::Label::new(job).selectable(true))
+                        .on_hover_text("Klik: pilih ayat · Klik dua kali: Pratinjau · lagi: Live");
+                    if response.double_clicked() {
+                        let reference =
+                            format!("{} {}:{}", view.book_name, view.chapter, verse.verse);
+                        let preview_id =
+                            resource_scripture_preview_id(&view.version_id, &reference);
+                        activate = Some((
+                            verse.verse,
+                            current_preview_id.as_deref() == Some(preview_id.as_str()),
+                        ));
+                    } else if response.clicked() {
+                        clicked = Some(verse.verse);
+                    }
+                    if scroll_to == Some(verse.verse) && !scrolled {
+                        response.scroll_to_me(Some(Align::Center));
+                        scrolled = true;
+                    }
+                });
+            });
+        ui.add_space(1.0);
+    }
+    if let Some(verse) = clicked {
+        app.select_scripture_verse(verse);
+    }
+    if let Some((verse, go_live)) = activate {
+        app.select_scripture_verse(verse);
+        let reference = format!("{} {}:{}", view.book_name, view.chapter, verse);
+        let key = format!("scripture:{}:{}", view.version_id, reference);
+        if go_live || app.allow_resource_double_click(&key) {
+            app.request(if go_live {
                 AppAction::GoLive
             } else {
                 AppAction::PreviewScripture
             });
         }
+    }
+    app.scripture_scroll_to = None;
+}
+
+fn draw_bible_compare_inline(ui: &mut Ui, result: &ScriptureResult, p: &theme::Palette) {
+    Frame::NONE
+        .fill(p.panel_alt)
+        .inner_margin(Margin::symmetric(6, 4))
+        .corner_radius(4.0)
+        .show(ui, |ui| {
+            ui.label(
+                RichText::new(format!("{} · {}", result.version_name, result.reference))
+                    .size(9.0)
+                    .color(p.muted),
+            );
+            for verse in result.verses.iter().take(10) {
+                ui.add(
+                    egui::Label::new(RichText::new(&verse.text).size(10.5).color(p.text))
+                        .wrap()
+                        .selectable(true),
+                );
+            }
+            if result.verses.len() > 10 {
+                ui.label(
+                    RichText::new(format!("… dan {} ayat lainnya", result.verses.len() - 10))
+                        .size(9.0)
+                        .color(p.faint),
+                );
+            }
+        });
+}
+
+fn bible_verse_job(
+    text: &str,
+    query: Option<&str>,
+    size: f32,
+    base: Color32,
+    highlight: Color32,
+    width: f32,
+) -> egui::text::LayoutJob {
+    use egui::text::{LayoutJob, TextFormat};
+    let font = FontId::proportional(size);
+    let base_format = TextFormat {
+        font_id: font.clone(),
+        color: base,
+        ..Default::default()
     };
-    let response = ui
-        .add(
-            egui::Label::new(RichText::new(&result.version_name).strong().color(p.accent))
-                .selectable(true),
-        )
-        .on_hover_text("Klik dua kali: Pratinjau · dua kali lagi: Live");
-    activate(response);
-    let response = ui
-        .add(
-            egui::Label::new(RichText::new(&result.reference).small().color(p.muted))
-                .selectable(true),
-        )
-        .on_hover_text("Klik dua kali: Pratinjau · dua kali lagi: Live");
-    activate(response);
-    for verse in &result.verses {
-        let response = ui
-            .add(
-                egui::Label::new(
-                    RichText::new(format!(
-                        "{} {}:{}  {}",
-                        verse.book_name, verse.chapter, verse.verse, verse.text
-                    ))
-                    .size(12.0)
-                    .color(p.text),
-                )
-                .wrap()
-                .selectable(true),
-            )
-            .on_hover_text("Klik dua kali: Pratinjau · dua kali lagi: Live");
-        activate(response);
-        ui.add_space(2.0);
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = width;
+    let Some(query) = query.map(str::trim).filter(|query| !query.is_empty()) else {
+        job.append(text, 0.0, base_format);
+        return job;
+    };
+    let lower_text = text.to_lowercase();
+    let lower_query = query.to_lowercase();
+    let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
+    if lower_text.len() == text.len() {
+        let mut start = 0;
+        while start < lower_text.len() {
+            let Some(found) = lower_text[start..].find(&lower_query) else {
+                break;
+            };
+            let at = start + found;
+            let end = at + lower_query.len();
+            if text.is_char_boundary(at) && text.is_char_boundary(end) {
+                ranges.push(at..end);
+            }
+            start = end.max(at + 1);
+            if ranges.len() >= 200 {
+                break;
+            }
+        }
+    } else {
+        for (at, matched) in text.match_indices(query) {
+            ranges.push(at..at + matched.len());
+            if ranges.len() >= 200 {
+                break;
+            }
+        }
     }
-    for warning in &result.warnings {
-        ui.label(RichText::new(warning).small().color(p.warning));
+    if ranges.is_empty() {
+        job.append(text, 0.0, base_format);
+        return job;
     }
+    let highlight_format = TextFormat {
+        font_id: font,
+        color: Color32::BLACK,
+        background: highlight,
+        ..Default::default()
+    };
+    let mut cursor = 0;
+    for range in ranges {
+        if range.start > cursor {
+            job.append(&text[cursor..range.start], 0.0, base_format.clone());
+        }
+        job.append(&text[range.clone()], 0.0, highlight_format.clone());
+        cursor = range.end;
+    }
+    if cursor < text.len() {
+        job.append(&text[cursor..], 0.0, base_format);
+    }
+    job
 }
 
 fn import_bundled_bible(app: &mut NativeApp, code: &str) {
@@ -2290,9 +2530,13 @@ fn draw_live_stage(app: &mut NativeApp, ui: &mut Ui) {
     ui.add_space(5.0);
     ui.horizontal(|ui| {
         let has_live = live.is_some();
+        let live_is_resource = live
+            .as_ref()
+            .is_some_and(|view| is_resource_preview_id(&view.item_id));
+        let can_navigate_items = has_live && !live_is_resource;
         if ui
             .add_enabled(
-                has_live,
+                can_navigate_items,
                 Button::new(RichText::new("«").size(15.0)).frame(false),
             )
             .on_hover_text("Item sebelumnya di Live (Page Up)")
@@ -2322,7 +2566,7 @@ fn draw_live_stage(app: &mut NativeApp, ui: &mut Ui) {
         }
         if ui
             .add_enabled(
-                has_live,
+                can_navigate_items,
                 Button::new(RichText::new("»").size(15.0)).frame(false),
             )
             .on_hover_text("Item berikutnya di Live (Page Down)")
@@ -2651,17 +2895,19 @@ fn draw_media_grid(app: &mut NativeApp, ui: &mut Ui) {
         app.request(AppAction::AddMedia(id));
     }
     if let Some(id) = preview_double {
-        if app.allow_resource_double_click(&format!("media:{id}")) {
-            let current = app
-                .control
-                .as_ref()
-                .and_then(|control| control.preview.as_ref())
-                .map(|view| view.item_id.clone());
-            if current.as_deref() == Some(resource_media_preview_id(&id).as_str()) {
-                app.request(AppAction::GoLive);
+        let current = app
+            .control
+            .as_ref()
+            .and_then(|control| control.preview.as_ref())
+            .map(|view| view.item_id.clone());
+        let go_live = current.as_deref() == Some(resource_media_preview_id(&id).as_str());
+        let key = format!("media:{id}");
+        if go_live || app.allow_resource_double_click(&key) {
+            app.request(if go_live {
+                AppAction::GoLive
             } else {
-                app.request(AppAction::PreviewMedia(id));
-            }
+                AppAction::PreviewMedia(id)
+            });
         }
     }
     if let Some(id) = delete {

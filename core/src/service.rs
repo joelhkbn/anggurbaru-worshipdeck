@@ -338,7 +338,8 @@ impl WorshipService {
 
     fn install_auto_preview(&self, live_id: &str) -> AppResult<()> {
         if is_resource_preview_id(live_id) {
-            self.engine()?.clear_preview();
+            // Resource previews are not schedule items; keep the preview so the
+            // operator can still see and advance it after going live.
             return Ok(());
         }
         let next = {
@@ -982,7 +983,9 @@ impl WorshipService {
         let (item_schedule, presented) = self.build_presented_by_id(item_id)?;
         {
             let mut engine = self.engine()?;
-            if engine.live_item_id().is_some()
+            if engine
+                .live_item_id()
+                .is_some_and(|id| !is_resource_preview_id(id))
                 && engine.schedule_id() != Some(item_schedule.as_str())
             {
                 return Err(AppError::msg(
@@ -1409,6 +1412,27 @@ impl WorshipService {
         scripture::search(&conn, version_id, input, 50)
     }
 
+    /// Runs a search on its own SQLite connection so the UI thread never blocks
+    /// on a whole-Bible text scan.
+    pub fn spawn_scripture_search(
+        &self,
+        version_id: String,
+        input: String,
+        limit: usize,
+    ) -> std::sync::mpsc::Receiver<Result<scripture::ScriptureSearch, String>> {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let db_path = self.paths.db_path.clone();
+        std::thread::spawn(move || {
+            let result = (|| {
+                let conn = db::open(&db_path).map_err(|error| error.to_string())?;
+                scripture::search(&conn, &version_id, &input, limit)
+                    .map_err(|error| error.to_string())
+            })();
+            let _ = sender.send(result);
+        });
+        receiver
+    }
+
     pub fn bible_chapter(
         &self,
         version_id: &str,
@@ -1756,6 +1780,13 @@ mod easyworship_import_tests {
             .create_schedule("Fixture", None, None, None)
             .unwrap();
 
+        let search = service
+            .spawn_scripture_search(version.id.clone(), "Yohanes 3:16".into(), 50)
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
+        assert_eq!(search.result.unwrap().reference, "Yohanes 3:16");
+
         service
             .preview_scripture(&version.id, "Yohanes 3:16", "one_per_slide", 1, true)
             .unwrap();
@@ -1767,6 +1798,17 @@ mod easyworship_import_tests {
         );
         assert!(control.can_go_live);
         assert_eq!(service.get_schedule(&schedule.id).unwrap().items.len(), 0);
+
+        service.go_live().unwrap();
+        let control = service.control_snapshot().unwrap();
+        assert_eq!(
+            control.live.as_ref().unwrap().item_id,
+            resource_scripture_preview_id(&version.id, "Yohanes 3:16")
+        );
+        assert!(
+            control.preview.is_some(),
+            "resource preview must stay visible after going live"
+        );
 
         let added = service
             .add_scripture_item(

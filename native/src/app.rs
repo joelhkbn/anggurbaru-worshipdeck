@@ -4,12 +4,15 @@ use crate::platform;
 use crate::theme::{self, Palette, Theme};
 use crate::workspace;
 use eframe::egui;
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 use worship_core::easyworship::{EasyWorshipLibrary, EasyWorshipSchedule};
 use worship_core::models::*;
 use worship_core::paths::DataPaths;
 use worship_core::presentation::{ControlSnapshot, OutputMode, PresentedView};
-use worship_core::scripture::{BibleMetadata, EwbPreview};
+use worship_core::scripture::{
+    BibleChapterView, BibleMetadata, EwbPreview, ScriptureSearch, ScriptureSearchMatch,
+};
 use worship_core::service::WorshipService;
 use worship_core::settings::AppSettings;
 
@@ -525,9 +528,20 @@ pub struct NativeApp {
     pub selected_bible_id: Option<String>,
     pub scripture_reference: String,
     pub scripture_result: Option<ScriptureResult>,
+    pub scripture_chapter: Option<BibleChapterView>,
+    pub scripture_matches: Vec<ScriptureSearchMatch>,
+    pub scripture_match_index: usize,
+    pub scripture_selected: Vec<i64>,
+    pub scripture_search_due: Option<Instant>,
+    pub scripture_search_rx: Option<Receiver<Result<ScriptureSearch, String>>>,
+    pub scripture_search_active: Option<(String, String)>,
+    pub scripture_search_pending: Option<(String, String)>,
+    pub scripture_scroll_to: Option<i64>,
+    pub scripture_notice: Option<String>,
     pub scripture_compare: bool,
     pub scripture_compare_id: Option<String>,
     pub scripture_compare_result: Option<ScriptureResult>,
+    pub scripture_compare_note: Option<String>,
     pub scripture_split: bool,
     pub scripture_verses_per_slide: u32,
     pub scripture_show_reference: bool,
@@ -672,9 +686,20 @@ impl NativeApp {
             selected_bible_id: None,
             scripture_reference: String::new(),
             scripture_result: None,
+            scripture_chapter: None,
+            scripture_matches: Vec::new(),
+            scripture_match_index: 0,
+            scripture_selected: Vec::new(),
+            scripture_search_due: None,
+            scripture_search_rx: None,
+            scripture_search_active: None,
+            scripture_search_pending: None,
+            scripture_scroll_to: None,
+            scripture_notice: None,
             scripture_compare: false,
             scripture_compare_id: None,
             scripture_compare_result: None,
+            scripture_compare_note: None,
             scripture_split: false,
             scripture_verses_per_slide: 2,
             scripture_show_reference: true,
@@ -873,7 +898,8 @@ impl NativeApp {
                         .or_else(|| versions.first().map(|v| v.id.clone()));
                 }
                 self.bible_versions = versions;
-                self.scripture_result = None;
+                self.reset_scripture_view();
+                self.run_scripture_search();
             }
             Err(error) => self.error(error),
         }
@@ -1074,7 +1100,7 @@ impl NativeApp {
                 self.selected_item_id = None;
                 self.refresh_snapshot();
                 self.toast(
-                    "Ayat dimuat ke Preview. Tambahkan ke jadwal untuk Go Live.",
+                    "Ayat dimuat ke Preview. Tekan Go Live atau klik dua kali lagi untuk menayangkan.",
                     ToastKind::Info,
                 );
             }
@@ -1087,14 +1113,11 @@ impl NativeApp {
             self.error("Buka atau buat jadwal terlebih dahulu.");
             return;
         };
-        let Some(version_id) = self.selected_bible_id.clone() else {
-            self.error("Impor versi Alkitab terlebih dahulu.");
-            return;
-        };
         let Some(result) = self.scripture_result.clone() else {
             self.error("Cari ayat terlebih dahulu.");
             return;
         };
+        let version_id = result.version_id.clone();
         let Some(service) = self.service() else {
             return;
         };
@@ -1193,71 +1216,306 @@ impl NativeApp {
         true
     }
 
-    pub fn lookup_scripture(&mut self) {
+    pub fn request_scripture_search(&mut self) {
+        self.scripture_search_due = Some(Instant::now() + Duration::from_millis(180));
+    }
+
+    fn clear_scripture_actions(&mut self) {
+        self.scripture_selected.clear();
+        self.scripture_result = None;
+        self.scripture_compare_result = None;
+        self.scripture_compare_note = None;
+    }
+
+    pub fn reset_scripture_view(&mut self) {
+        self.clear_scripture_actions();
+        self.scripture_chapter = None;
+        self.scripture_matches.clear();
+        self.scripture_match_index = 0;
+        self.scripture_search_due = None;
+        self.scripture_search_rx = None;
+        self.scripture_search_active = None;
+        self.scripture_search_pending = None;
+        self.scripture_scroll_to = None;
+        self.scripture_notice = None;
+    }
+
+    pub fn run_scripture_search(&mut self) {
+        self.scripture_search_due = None;
         let Some(version_id) = self.selected_bible_id.clone() else {
             self.error("Impor versi Alkitab terlebih dahulu.");
             return;
         };
-        let reference = self.scripture_reference.trim().to_string();
-        if reference.is_empty() {
-            self.error("Masukkan referensi ayat, misalnya Yohanes 3:16.");
+        let input = self.scripture_reference.trim().to_string();
+        if input.is_empty() {
+            self.reset_scripture_view();
             return;
         }
-        let primary_lookup = {
+        self.queue_scripture_search(version_id, input);
+    }
+
+    fn queue_scripture_search(&mut self, version_id: String, input: String) {
+        if self.scripture_search_active.as_ref() == Some(&(version_id.clone(), input.clone())) {
+            self.scripture_search_pending = None;
+            return;
+        }
+        if self.scripture_search_rx.is_some() {
+            self.scripture_search_pending = Some((version_id, input));
+            return;
+        }
+        let Some(service) = self.service() else {
+            return;
+        };
+        let receiver = service.spawn_scripture_search(version_id.clone(), input.clone(), 50);
+        self.scripture_search_rx = Some(receiver);
+        self.scripture_search_active = Some((version_id, input));
+    }
+
+    pub fn poll_scripture_search(&mut self) {
+        let Some(receiver) = self.scripture_search_rx.as_ref() else {
+            return;
+        };
+        let received = match receiver.try_recv() {
+            Ok(result) => Some(result),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => {
+                Some(Err("Pencarian Alkitab dihentikan.".to_string()))
+            }
+        };
+        let Some(result) = received else {
+            return;
+        };
+        self.scripture_search_rx = None;
+        let active = self.scripture_search_active.take();
+        if let Some((version_id, input)) = active {
+            let current_version = self.selected_bible_id.clone().unwrap_or_default();
+            let current_input = self.scripture_reference.trim().to_string();
+            if version_id == current_version && input == current_input {
+                self.apply_scripture_search(&input, result);
+            }
+        }
+        if let Some((version_id, input)) = self.scripture_search_pending.take() {
+            self.queue_scripture_search(version_id, input);
+        }
+    }
+
+    fn apply_scripture_search(&mut self, input: &str, result: Result<ScriptureSearch, String>) {
+        let search = match result {
+            Ok(search) => search,
+            Err(error) => {
+                if let Some(view) = self.scripture_chapter.as_mut() {
+                    view.query = None;
+                }
+                self.clear_scripture_actions();
+                self.scripture_matches.clear();
+                self.scripture_match_index = 0;
+                self.scripture_notice = Some(error);
+                return;
+            }
+        };
+        for warning in &search.warnings {
+            self.toast(warning.clone(), ToastKind::Info);
+        }
+        let warnings = search.warnings.clone();
+        self.scripture_matches = search.matches;
+        self.scripture_match_index = 0;
+        let Some(view) = search.chapter else {
+            if let Some(view) = self.scripture_chapter.as_mut() {
+                view.query = None;
+            }
+            self.clear_scripture_actions();
+            self.scripture_matches.clear();
+            self.scripture_match_index = 0;
+            self.scripture_notice = Some(format!("Tidak ditemukan: “{input}”"));
+            return;
+        };
+        let selected = if !view.focus_verses.is_empty() {
+            view.focus_verses.clone()
+        } else if let Some(result) = search.result.as_ref() {
+            result
+                .verses
+                .iter()
+                .filter(|verse| verse.chapter == view.chapter)
+                .map(|verse| verse.verse)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        self.scripture_notice = if selected.is_empty() {
+            warnings.first().cloned()
+        } else {
+            None
+        };
+        self.scripture_selected = selected;
+        self.scripture_result = search.result;
+        self.scripture_scroll_to = self.scripture_selected.first().copied();
+        self.scripture_chapter = Some(view);
+        self.refresh_scripture_compare();
+    }
+
+    pub fn load_scripture_chapter(
+        &mut self,
+        book_code: &str,
+        chapter: i64,
+        focus: &[i64],
+        query: Option<&str>,
+        scroll: bool,
+    ) {
+        let version_id = self
+            .scripture_chapter
+            .as_ref()
+            .map(|view| view.version_id.clone())
+            .or_else(|| self.selected_bible_id.clone());
+        let Some(version_id) = version_id else {
+            return;
+        };
+        let fetched = {
             let Some(service) = self.service() else {
                 return;
             };
-            service.lookup_scripture(&version_id, &reference)
+            service.bible_chapter(&version_id, book_code, chapter, focus, query)
         };
-        match primary_lookup {
-            Ok(result) => {
-                for warning in &result.warnings {
-                    self.toast(warning, ToastKind::Info);
-                }
-                self.scripture_result = Some(result);
+        match fetched {
+            Ok(view) => {
+                let selected: Vec<i64> = if view.focus_verses.is_empty() {
+                    view.verses
+                        .first()
+                        .map(|verse| vec![verse.verse])
+                        .unwrap_or_default()
+                } else {
+                    view.focus_verses.clone()
+                };
+                self.scripture_notice = None;
+                self.scripture_selected = selected;
+                self.scripture_result = if self.scripture_selected.is_empty() {
+                    None
+                } else {
+                    Some(view.result_for(&self.scripture_selected))
+                };
+                self.scripture_scroll_to = if scroll {
+                    self.scripture_selected.first().copied()
+                } else {
+                    None
+                };
+                self.scripture_chapter = Some(view);
+                self.refresh_scripture_compare();
             }
-            Err(error) => {
-                self.scripture_result = None;
-                self.scripture_compare_result = None;
-                self.error(error);
-                return;
-            }
+            Err(error) => self.scripture_notice = Some(error.to_string()),
         }
-        self.scripture_compare_result = None;
-        if !self.scripture_compare {
+    }
+
+    pub fn navigate_scripture_chapter(&mut self, delta: i64) {
+        let Some(view) = self.scripture_chapter.clone() else {
+            return;
+        };
+        let target = view.chapter + delta;
+        if target < 1 || target > view.chapter_count.max(view.chapter) {
             return;
         }
+        self.load_scripture_chapter(&view.book_code, target, &[1], None, true);
+    }
+
+    pub fn jump_scripture_match(&mut self, index: usize) {
+        let Some(found) = self.scripture_matches.get(index).cloned() else {
+            return;
+        };
+        self.scripture_match_index = index;
+        let query = self.scripture_reference.trim().to_string();
+        let query = if query.is_empty() { None } else { Some(query) };
+        self.load_scripture_chapter(
+            &found.book_code,
+            found.chapter,
+            &[found.verse],
+            query.as_deref(),
+            true,
+        );
+    }
+
+    pub fn select_scripture_verse(&mut self, verse: i64) {
+        let Some(view) = self.scripture_chapter.clone() else {
+            return;
+        };
+        self.scripture_notice = None;
+        self.scripture_selected = vec![verse];
+        self.scripture_result = Some(view.result_for(&[verse]));
+        self.refresh_scripture_compare();
+    }
+
+    pub fn refresh_scripture_compare(&mut self) {
+        self.scripture_compare_result = None;
+        self.scripture_compare_note = None;
+        if !self.scripture_compare || self.scripture_selected.is_empty() {
+            return;
+        }
+        let Some(view) = self.scripture_chapter.clone() else {
+            return;
+        };
+        let primary_id = view.version_id.clone();
         let compare_id = self
             .scripture_compare_id
             .clone()
-            .filter(|id| id != &version_id)
+            .filter(|id| id != &primary_id)
             .or_else(|| {
                 self.bible_versions
                     .iter()
-                    .find(|version| version.id != version_id)
+                    .find(|version| version.id != primary_id)
                     .map(|version| version.id.clone())
             });
         self.scripture_compare_id = compare_id.clone();
         let Some(compare_id) = compare_id else {
-            self.toast(
-                "Hanya ada satu versi Alkitab; impor versi kedua untuk membandingkan.",
-                ToastKind::Info,
-            );
+            self.scripture_compare_note =
+                Some("Hanya ada satu versi Alkitab; impor versi kedua.".into());
             return;
         };
-        let compare_lookup = {
+        let fetched = {
             let Some(service) = self.service() else {
                 return;
             };
-            service.lookup_scripture(&compare_id, &reference)
+            let primary_order = service
+                .list_bible_books(&primary_id)
+                .ok()
+                .and_then(|books| {
+                    books
+                        .into_iter()
+                        .find(|book| book.book_code == view.book_code)
+                        .map(|book| book.canon_order)
+                });
+            let compare_book_code = service
+                .list_bible_books(&compare_id)
+                .ok()
+                .and_then(|books| {
+                    books
+                        .iter()
+                        .find(|book| book.name.eq_ignore_ascii_case(&view.book_name))
+                        .or_else(|| books.iter().find(|book| book.book_code == view.book_code))
+                        .or_else(|| {
+                            primary_order.and_then(|order| {
+                                books.iter().find(|book| book.canon_order == order)
+                            })
+                        })
+                        .map(|book| book.book_code.clone())
+                })
+                .unwrap_or_else(|| view.book_code.clone());
+            service.bible_chapter(
+                &compare_id,
+                &compare_book_code,
+                view.chapter,
+                &self.scripture_selected,
+                view.query.as_deref(),
+            )
         };
-        match compare_lookup {
-            Ok(result) => self.scripture_compare_result = Some(result),
+        match fetched {
+            Ok(compare) => {
+                let result = compare.result_for(&self.scripture_selected);
+                if result.verses.is_empty() {
+                    self.scripture_compare_note =
+                        Some(format!("{} tidak memuat ayat ini.", compare.version_name));
+                } else {
+                    self.scripture_compare_result = Some(result);
+                }
+            }
             Err(error) => {
-                self.toast(
-                    format!("Versi pembanding tidak menemukan ayat: {error}"),
-                    ToastKind::Error,
-                );
+                self.scripture_compare_note = Some(format!("Pembanding: {error}"));
             }
         }
     }
@@ -1899,8 +2157,8 @@ impl NativeApp {
                     if let Some(service) = self.service() {
                         match service.import_bible_json(&path, true) {
                             Ok(version) => {
-                                self.reload_bibles();
                                 self.selected_bible_id = Some(version.id.clone());
+                                self.reload_bibles();
                                 self.resource_tab = ResourceTab::Scriptures;
                                 self.dialog = Dialog::None;
                                 self.toast(
@@ -2016,8 +2274,8 @@ impl NativeApp {
                     if let Some(service) = self.service() {
                         match service.import_easyworship_bible(&path, metadata, confirmed) {
                             Ok(version) => {
-                                self.reload_bibles();
                                 self.selected_bible_id = Some(version.id.clone());
+                                self.reload_bibles();
                                 self.resource_tab = ResourceTab::Scriptures;
                                 self.dialog = Dialog::None;
                                 self.toast(
@@ -2589,6 +2847,15 @@ impl NativeApp {
             ctx.set_zoom_factor(self.settings.ui_scale);
             self.applied_ui_scale = self.settings.ui_scale;
         }
+        if let Some(due) = self.scripture_search_due {
+            let now = Instant::now();
+            if now >= due {
+                self.run_scripture_search();
+            } else {
+                ctx.request_repaint_after(due - now);
+            }
+        }
+        self.poll_scripture_search();
         if self.dirty_songs {
             self.reload_songs();
         }

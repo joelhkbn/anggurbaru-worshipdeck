@@ -1244,6 +1244,7 @@ pub struct BibleChapterView {
     pub book_code: String,
     pub book_name: String,
     pub chapter: i64,
+    pub chapter_count: i64,
     pub verses: Vec<BibleVerseDisplay>,
     pub focus_verses: Vec<i64>,
     pub query: Option<String>,
@@ -1302,31 +1303,47 @@ pub fn chapter_view(
     query: Option<&str>,
 ) -> AppResult<BibleChapterView> {
     let version = get_version(conn, version_id)?;
+    let book_code = book_code.trim().to_uppercase();
+    let (book_id, resolved_code, book_name): (String, String, String) = conn
+        .query_row(
+            "SELECT id, book_code, name FROM bible_books
+             WHERE version_id = ?1 AND book_code = ?2",
+            params![version_id, book_code],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?
+        .ok_or_else(|| {
+            AppError::msg(format!(
+                "Kitab {book_code} tidak ditemukan pada versi Alkitab ini."
+            ))
+        })?;
     let mut stmt = conn.prepare(
-        "SELECT b.book_code, b.name, v.chapter, v.verse, v.text
-         FROM bible_verses v JOIN bible_books b ON b.id = v.book_id
-         WHERE v.version_id = ?1 AND b.book_code = ?2 AND v.chapter = ?3
-         ORDER BY v.verse",
+        "SELECT chapter, verse, text FROM bible_verses
+         WHERE version_id = ?1 AND book_id = ?2 AND chapter = ?3
+         ORDER BY verse",
     )?;
     let verses: Vec<BibleVerseDisplay> = stmt
-        .query_map(
-            params![version_id, book_code.trim().to_uppercase(), chapter],
-            |row| {
-                Ok(BibleVerseDisplay {
-                    book_code: row.get(0)?,
-                    book_name: row.get(1)?,
-                    chapter: row.get(2)?,
-                    verse: row.get(3)?,
-                    text: row.get(4)?,
-                })
-            },
-        )?
+        .query_map(params![version_id, book_id, chapter], |row| {
+            Ok(BibleVerseDisplay {
+                book_code: resolved_code.clone(),
+                book_name: book_name.clone(),
+                chapter: row.get(0)?,
+                verse: row.get(1)?,
+                text: row.get(2)?,
+            })
+        })?
         .collect::<rusqlite::Result<_>>()?;
     if verses.is_empty() {
         return Err(AppError::msg(format!(
             "Pasal {chapter} tidak tersedia pada versi Alkitab ini."
         )));
     }
+    let chapter_count: i64 = conn.query_row(
+        "SELECT COALESCE(MAX(chapter), 0) FROM bible_verses
+         WHERE version_id = ?1 AND book_id = ?2",
+        params![version_id, book_id],
+        |row| row.get(0),
+    )?;
     let focus_verses: Vec<i64> = focus
         .iter()
         .copied()
@@ -1336,9 +1353,10 @@ pub fn chapter_view(
         version_id: version.id,
         version_code: version.code,
         version_name: version.name,
-        book_code: verses[0].book_code.clone(),
-        book_name: verses[0].book_name.clone(),
+        book_code: resolved_code,
+        book_name,
         chapter,
+        chapter_count,
         verses,
         focus_verses,
         query: query.map(str::to_string),
@@ -1351,24 +1369,45 @@ fn search_text(
     version_id: &str,
     query: &str,
     limit: usize,
+    books: &[BibleBook],
 ) -> AppResult<Vec<ScriptureSearchMatch>> {
+    if limit == 0 || books.is_empty() {
+        return Ok(Vec::new());
+    }
+    let escaped = query
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    let pattern = format!("%{escaped}%");
     let mut stmt = conn.prepare(
-        "SELECT b.book_code, b.name, v.chapter, v.verse, v.text
-         FROM bible_verses v JOIN bible_books b ON b.id = v.book_id
-         WHERE v.version_id = ?1 AND instr(lower(v.text), lower(?2)) > 0
-         ORDER BY b.canon_order, v.chapter, v.verse
-         LIMIT ?3",
+        "SELECT chapter, verse, text FROM bible_verses
+         WHERE version_id = ?1 AND book_id = ?2 AND text LIKE ?3 ESCAPE '\\'
+         ORDER BY chapter, verse
+         LIMIT ?4",
     )?;
-    let rows = stmt.query_map(params![version_id, query, limit as i64], |row| {
-        Ok(ScriptureSearchMatch {
-            book_code: row.get(0)?,
-            book_name: row.get(1)?,
-            chapter: row.get(2)?,
-            verse: row.get(3)?,
-            text: row.get(4)?,
-        })
-    })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let mut matches = Vec::new();
+    for book in books {
+        if matches.len() >= limit {
+            break;
+        }
+        let remaining = limit - matches.len();
+        let rows = stmt.query_map(
+            params![version_id, book.id, pattern, remaining as i64],
+            |row| {
+                Ok(ScriptureSearchMatch {
+                    book_code: book.book_code.clone(),
+                    book_name: book.name.clone(),
+                    chapter: row.get(0)?,
+                    verse: row.get(1)?,
+                    text: row.get(2)?,
+                })
+            },
+        )?;
+        for row in rows {
+            matches.push(row?);
+        }
+    }
+    Ok(matches)
 }
 
 pub fn search(
@@ -1395,7 +1434,7 @@ pub fn search(
                 let focus: Vec<i64> = part
                     .ranges
                     .iter()
-                    .filter(|range| range.start_chapter == chapter)
+                    .filter(|range| range.start_chapter == chapter && range.end_chapter == chapter)
                     .flat_map(|range| match (range.start_verse, range.end_verse) {
                         (Some(start), Some(end)) => (start..=end).collect::<Vec<_>>(),
                         (Some(start), None) => vec![start],
@@ -1403,11 +1442,13 @@ pub fn search(
                     })
                     .collect();
                 let view = chapter_view(conn, version_id, &part.book_code, chapter, &focus, None)?;
-                let result = lookup(conn, version_id, &query).ok();
-                let warnings = result
-                    .as_ref()
-                    .map(|result| result.warnings.clone())
-                    .unwrap_or_default();
+                let (result, warnings) = match lookup(conn, version_id, &query) {
+                    Ok(result) => {
+                        let warnings = result.warnings.clone();
+                        (Some(result), warnings)
+                    }
+                    Err(error) => (None, vec![error.to_string()]),
+                };
                 return Ok(ScriptureSearch {
                     query,
                     matches: Vec::new(),
@@ -1419,7 +1460,7 @@ pub fn search(
         }
     }
 
-    let matches = search_text(conn, version_id, &query, limit)?;
+    let matches = search_text(conn, version_id, &query, limit, &books)?;
     let chapter = if let Some(first) = matches.first() {
         chapter_view(
             conn,
@@ -1764,8 +1805,14 @@ mod tests {
         let view = chapter_view(&conn, &version.id, "JHN", 3, &[16], None).unwrap();
         assert_eq!(view.book_name, "Yohanes");
         assert_eq!(view.chapter, 3);
+        assert_eq!(view.chapter_count, 3);
         assert_eq!(view.verses.len(), 3);
         assert_eq!(view.focus_verses, vec![16]);
+
+        let missing_verse = search(&conn, &version.id, "Yoh 3:99", 20).unwrap();
+        assert!(missing_verse.chapter.is_some());
+        assert!(missing_verse.result.is_none());
+        assert!(!missing_verse.warnings.is_empty());
 
         let reference = search(&conn, &version.id, "Yoh 3:16", 20).unwrap();
         assert!(reference.chapter.is_some());
@@ -1777,6 +1824,12 @@ mod tests {
         assert_eq!(chapter.query.as_deref(), Some("enam"));
         assert_eq!(chapter.focus_verses, vec![16]);
         assert_eq!(keyword.result.unwrap().reference, "Yohanes 3:16");
+
+        let multi = search(&conn, &version.id, "Yoh 3:16-18, Rom 8:28", 20).unwrap();
+        assert_eq!(multi.chapter.expect("first chapter").book_code, "JHN");
+        let multi_result = multi.result.expect("full reference result");
+        assert_eq!(multi_result.verses.len(), 4);
+        assert_eq!(multi_result.reference, "Yohanes 3:16-18; Roma 8:28");
 
         let empty = search(&conn, &version.id, "zzzz", 20).unwrap();
         assert!(empty.matches.is_empty());

@@ -1,20 +1,23 @@
 Anggur Baru Worship Deck 2.0.0 — SHA-256
 
-729782f8d3e822a81040c15d7d75e80f611ce30eed05a4a3099afd602c2c11f7  target/release/worship-deck-native.exe  (16,927,744 bytes)
-0b7f8111a4a5dd6139668dc8b538e45561e4c1c71d9b7aeca13a200845996172  installer/Anggur Baru Worship Deck_2.0.0_x64-setup.exe  (12,345,377 bytes)
-d13dfdf19a482cfc2b46de1df06b480d7708173c20fb4e683f3ebc919bb35d72  installer/Anggur Baru Worship Deck_2.0.0_x64-portable.zip  (12,083,384 bytes)
+192bb3fdc459f9370d439e5b2bfa68e6ce824d0bdf84769da3d7560dfc0723e6  target/release/worship-deck-native.exe  (17,091,584 bytes)
+6a9b5e187879d3dfba049b58e3505ac76b3b6f61fcf7d742dcf10f0d4d75c167  installer/Anggur Baru Worship Deck_2.0.0_x64-setup.exe  (12,402,488 bytes)
+3fd1729daed6ed1da5c9e67c98027e72e9589ab5fa80420305f675d505c917f8  installer/Anggur Baru Worship Deck_2.0.0_x64-portable.zip  (12,398,438 bytes)
 c9553c4b1ebcc9a348db69f9caf50e7ed4b93805efbe9fe9789c8876de414a4c  bibles/AYT.json  (5,298,496 bytes)
 71bf5f554e2ca57a4495655e8c3ebd976cfcf4252276fcf0998f63aecfd7d643  bibles/WEB.json  (4,749,415 bytes)
 4770833d0c88e0783f0b25a0b950c2f275a0c320782cdf15e154b7af04bacf78  sample-project/Anggur_Baru_Sample.abw  (1,794,642 bytes)
 cff787fc95a1ea6a637b28a1b71c874b9648b7fd6c264475e7be031fab8d2979  archive/worship-deck-legacy-tauri-web-2026-10-30.tar.gz  (13,611,546 bytes)
 
 Verified: cargo fmt --all, cargo fmt --all -- --check, cargo check, cargo test --workspace
-(95 core + 3 native passed; 6 core + 1 native ignored), native ignored media decode test,
+(96 core + 3 native passed; 6 core + 1 native ignored), native ignored media decode test,
 cargo clippy --workspace --all-targets (0 warnings), release build, release smoke launch,
 read-only EasyWorship .ews probe (2 songs / 9 slides / 0 warnings),
 read-only .ewb probes (ASV/KJV/RVA: 66 books / 31,102 verses / 0 warnings),
 native .ews and .ewb import dialogs, ASV Yohanes 3:16 lookup,
-Bible preview-first flow (Pratinjau with Go Live disabled, then + Jadwal),
+realtime Bible reference/keyword search with chapter view, highlighting, match/chapter navigation,
+cross-chapter reference preview/add (Yohanes 3:16-4:2), error/no-match clearing stale actions,
+ad-hoc resource Preview -> Go Live with Preview preserved, cross-version + Jadwal consistency,
 selectable Bible text and working Ctrl+C / Salin to the Windows clipboard,
-windowed/fullscreen output geometry unit test, and silent NSIS install/launch/uninstall.
+windowed/fullscreen output geometry unit test, silent NSIS install with the installed exe SHA-256
+matching the release exe, installed-exe launch, and release-exe smoke launch.
 See BUILD_REPORT.md.

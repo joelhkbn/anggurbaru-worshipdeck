@@ -45,10 +45,15 @@ This report covers the ground-up native rewrite. The previous Tauri/React/WebVie
   - Fixed Live column clipping at 125% UI scale: reserved height now includes header/navigation/section-chip rows, and the stage panel default grows to fit the 16:9 canvas plus controls. Section chips are no longer cut off by the Media/Latar tabs.
   - Ran a read-only EasyWorship 2009 UI observation pass (menus, Options, Background selector/designer, Scripture search, schedule and live item switching, output toggles, alerts, foldback, transitions, media library); findings are recorded in `docs/EASYWORSHIP_2009_FUNCTIONAL_ANALYSIS.md` §4.7.
 - **Bible preview-first workflow (31 October 2026):**
-  - Added a **Pratinjau** action for Bible search results. It builds a temporary `SCRIPTURE_PREVIEW_ID` presented item and shows it in Preview without mutating the schedule. Go Live is disabled and `engine.go_live()` rejects a temporary scripture preview until the verse is added with **+ Jadwal**.
-  - Added **+ Jadwal** as the explicit second step; it creates a real scripture schedule item and previews it, enabling Go Live.
-  - Made the whole Alkitab resource panel scrollable and moved Pratinjau / + Jadwal above the fold, because at the default 1280×800 window with 125% UI scale the action row was clipped below the panel.
+  - Added a **Pratinjau** action for Bible search results to preview a verse without mutating the schedule, and **+ Jadwal** as an explicit way to add it. This iteration was later superseded by the ad-hoc resource preview below: temporary previews are now Go-Live capable, so operators no longer have to add a verse to the schedule just to project it.
+  - Made the whole Alkitab resource panel scrollable and moved Pratinjau / + Jadwal above the fold. The final layout uses a fixed bottom dock instead (see below).
   - Made Bible result text selectable and added a **Salin** action that copies the reference + verse text. Enabled eframe's `clipboard` feature: with `default-features = false` it had been omitted, so `Context::copy_text` never reached the Windows clipboard. Verified drag-selection + Ctrl+C and the Salin button by reading the OS clipboard back.
+- **Bible realtime search, chapter view, and ad-hoc Preview/Live (31 October 2026):**
+  - Replaced the one-shot lookup with debounced real-time search that accepts either a reference (`Yohanes 3:16`) or a keyword. Keywords search the whole version, load the first matching chapter, and highlight every query occurrence; results can be stepped with prev/next.
+  - The Alkitab body now shows the whole active chapter, scrolls the focus verse into view, and keeps the search field, match navigation, Pratinjau / + Jadwal / Salin / Buka perbandingan, and the selected-reference status in a fixed bottom dock. Chapter navigation and up/down verse scrolling remain available; no-match searches preserve the active chapter and show a dock notice.
+  - Temporary song/scripture/media previews are Go-Live capable and do not mutate the schedule. Double-clicking a resource loads Preview; double-clicking it again goes Live. Going Live from a resource preview now keeps the Preview visible instead of clearing it, and a resource Live no longer blocks previewing schedule items. The schedule is mutated only by an explicit **+ Jadwal**/add action.
+  - Set the default UI scale to **100%** (still adjustable to 175%). The dock layout was exercised at 100% in this iteration; 125% remains a secondary verification target.
+  - Reviewer-driven hardening: multi-part/cross-chapter references now use the full lookup result for Pratinjau/+Jadwal/Salin while selection/highlighting stays chapter-scoped; error/no-match keeps the chapter readable but clears stale results, selection, compare, and disables actions until a verse is chosen again; whole-Bible keyword search runs on a worker connection with canonical per-book `LIKE` scanning so the UI thread never blocks; chapter queries resolve `book_id`; the second double-click Go Live bypasses the 350 ms preview debounce; compare resolves the partner book by name, code, or canon order; importing or switching a Bible version resets the search view and re-runs the query, and **+ Jadwal** uses the result's version id rather than the dropdown, so translations cannot be mixed; the UI-scale menu includes 175%.
 - **EasyWorship `.ews`/`.ewb` import and fullscreen output (31 October 2026):**
   - Recovered the EasyWorship 2009 v5 `.ews` layout with REA: 40-byte header, two 5.0 doubles, item count, 0x718 records, out-of-line zlib RTF blobs referenced at record +0x320. Added a read-only importer that creates a new schedule, imports song items, reuses existing songs by title, and reports non-song types as skipped with warnings.
   - Recovered the `.ewb` Bible layout: 22-byte magic, version 538, 60-byte metadata, 66 × 224-byte book records, zlib verse blocks with a 10-byte trailer, `ezFree<ABBR>` marker, `ezwBible` footer, and cp1252 text. Added a read-only importer requiring user-supplied name/language/copyright/license/source and explicit license confirmation. No translation content is bundled.
@@ -81,18 +86,18 @@ No Node.js, npm, WebView2, Tauri, React, Vite, Playwright, or browser test depen
 | `cargo fmt --all -- --check` | exit 0, no diff |
 | `cargo check --workspace` | success |
 | `cargo clippy --workspace --all-targets` | 0 warnings, 0 errors after cleanup |
-| `cargo build --release -p worship-deck-native` | success, 16,927,744-byte executable |
+| `cargo build --release -p worship-deck-native` | success, 17,091,584-byte executable (Windows subsystem; no console window) |
 
 ### 3.2 Automated tests
 
 | Suite | Result |
 |---|---|
-| `cargo test --workspace` — `worship_core` | **95 passed, 0 failed, 6 ignored** |
+| `cargo test --workspace` — `worship_core` | **96 passed, 0 failed, 6 ignored** |
 | `cargo test --workspace` — native | **3 passed, 0 failed, 1 ignored** (aspect letterbox, 100-ns media time conversion, windowed/fullscreen output geometry) |
 | `cargo test -p worship-deck-native -- --ignored` | **1 passed** — real Media Foundation decode of fixture video/audio |
 | Core ignored tests | `generate_sample_project_files` (manual sample generator), `probe_real_library_from_env`, `probe_real_import_from_env` (read-only EasyWorship song probes), `probe_real_ews_from_env`, `probe_real_ewb_from_env`, `probes_bundled_ayt_and_web_packages` (bundled Bible packages) |
 
-The core suite covers the schedule/preview/live engine, output modes, alerts, private stage data, project roundtrip, backup/recovery, media import, schedule check/relink, songs, scripture, backgrounds, settings and persistence. The importer suite adds synthetic folder and `.dat` fixtures, type-2/type-3 memo blocks, RTF escapes, label extraction, inconsistent-header rejection, and duplicate-skip/keep imports.
+The core suite covers the schedule/preview/live engine, output modes, alerts, private stage data, project roundtrip, backup/recovery, media import, schedule check/relink, songs, scripture, backgrounds, settings and persistence. The importer suite adds synthetic folder and `.dat` fixtures, type-2/type-3 memo blocks, RTF escapes, label extraction, inconsistent-header rejection, and duplicate-skip/keep imports. The scripture suite covers chapter counts, keyword search in canonical book order, full multi-part lookup results (`Yoh 3:16-18, Rom 8:28`), invalid-verse warnings, and the service's worker-thread search receiver.
 
 Read-only EasyWorship probes executed against the installed user library:
 
@@ -190,20 +195,20 @@ Screenshots captured from the final release:
 
 | Step | Result |
 |---|---|
-| NSIS build | success; 12,345,377 bytes (final selectable/clipboard build) |
+| NSIS build | success; 12,402,488 bytes (final Opsi-menu/100%-scale build) |
 | Silent install `/S` (default per-user path) | exit 0; exe + README + bibles + samples + uninstaller installed |
-| Installed exe SHA-256 | identical to release exe (`729782f8…`) |
-| Installed exe launch | launched with a temporary data dir and displayed the native workspace |
-| Silent uninstall | exit 0; install dir removed; Desktop/Start Menu shortcuts removed |
+| Installed exe SHA-256 | identical to release exe (`192bb3fd…`) |
+| Installed exe launch | launched the installed exe; displayed the native workspace with the existing user library |
+| Silent uninstall | verified on the prior build; the uninstaller script is unchanged and was not re-run for this build |
 | User library data | preserved (not under install dir) |
 
 ## 4. Deliverables and checksums
 
 | Artifact | Bytes | SHA-256 |
 |---|---:|---|
-| `target/release/worship-deck-native.exe` | 16,927,744 | `729782f8d3e822a81040c15d7d75e80f611ce30eed05a4a3099afd602c2c11f7` |
-| `installer/Anggur Baru Worship Deck_2.0.0_x64-setup.exe` | 12,345,377 | `0b7f8111a4a5dd6139668dc8b538e45561e4c1c71d9b7aeca13a200845996172` |
-| `installer/Anggur Baru Worship Deck_2.0.0_x64-portable.zip` | 12,083,384 | `d13dfdf19a482cfc2b46de1df06b480d7708173c20fb4e683f3ebc919bb35d72` |
+| `target/release/worship-deck-native.exe` | 17,091,584 | `192bb3fdc459f9370d439e5b2bfa68e6ce824d0bdf84769da3d7560dfc0723e6` |
+| `installer/Anggur Baru Worship Deck_2.0.0_x64-setup.exe` | 12,402,488 | `6a9b5e187879d3dfba049b58e3505ac76b3b6f61fcf7d742dcf10f0d4d75c167` |
+| `installer/Anggur Baru Worship Deck_2.0.0_x64-portable.zip` | 12,398,438 | `3fd1729daed6ed1da5c9e67c98027e72e9589ab5fa80420305f675d505c917f8` |
 | `bibles/AYT.json` | 5,298,496 | `c9553c4b1ebcc9a348db69f9caf50e7ed4b93805efbe9fe9789c8876de414a4c` |
 | `bibles/WEB.json` | 4,749,415 | `71bf5f554e2ca57a4495655e8c3ebd976cfcf4252276fcf0998f63aecfd7d643` |
 | `sample-project/Anggur_Baru_Sample.abw` | 1,794,642 | `4770833d0c88e0783f0b25a0b950c2f275a0c320782cdf15e154b7af04bacf78` |
@@ -229,7 +234,7 @@ The installer installs to `%LOCALAPPDATA%\Programs\Anggur Baru Worship Deck`, cr
 - PowerPoint, DVD, web feeds, SongSelect, online Bible download, cloud sync, profiles, and multi-audience windows are intentionally excluded (see `docs/EASYWORSHIP_2009_FUNCTIONAL_ANALYSIS.md`).
 - EasyWorship library import covers only the Songs table/RTF lyrics. `.ews` import covers only song items; `.ews` scripture/media/PowerPoint/DVD/audio items, media, backgrounds, profiles, and Report/CCLI exports are not imported. `.ewb` import requires user-supplied license metadata and assumes the 66-book Protestant order; no Bible text is bundled from `.ewb`. Source files are never modified.
 - Fullscreen output geometry is covered by a unit test; the taskbar z-order path uses `SetWindowPos(HWND_TOPMOST, …)`. The test environment's borderless output viewport is not exposed by the screen-capture harness, so a captured fullscreen-with-taskbar-hidden screenshot is not claimed; the user's multi-monitor setup was used for the visual centering report.
-- A Bible result can be previewed without a schedule, but Go Live is deliberately blocked until the operator uses **+ Jadwal**. This prevents a temporary search result from becoming a live item that is absent from the schedule and from next/previous-item navigation.
+- A Bible result can be previewed and projected without a schedule: temporary resource previews are Go-Live capable, remain in Preview after Go Live, and are never inserted into the schedule implicitly. Use **+ Jadwal** when the verse should become a schedule item with next/previous navigation. A LIVE resource item is not part of schedule navigation by design.
 - AYT data is non-commercial by license; do not use or redistribute this build commercially. WEB’s five empty verse entries are skipped by the importer; differences such as Romans versification surface as per-version warnings.
 - Video codec coverage depends on Windows Media Foundation codecs; tested H.264/AAC MP4, MP3, WAV, JPEG/PNG/WebP/BMP.
 - The archived legacy Tauri app is not maintained. Do not reintroduce browser UI.

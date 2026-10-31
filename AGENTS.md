@@ -75,6 +75,7 @@ Additional directories:
 - Media decode runs on per-player threads. Audio is rendered through cpal/WASAPI.
 - The UI thread polls frame slots and events; never block on media decode or file dialogs.
 - Database operations in the service are synchronous but short. Do not add long blocking work to the egui update loop; move it to a thread if it can exceed a frame or two.
+- Whole-Bible keyword search is the exception: `WorshipService::spawn_scripture_search` scans on a worker thread with its own SQLite read connection and returns a receiver; the UI polls it in `on_tick`, drops stale results, and never blocks the frame. Keep result ordering canonical (books in canon order) and do not open SQLite directly from UI code.
 - Media threads must never call egui or SQLite.
 
 ## 3. Data compatibility
@@ -127,9 +128,9 @@ Testing rules:
 - Media and Latar live only in the Live browser; do not duplicate them in the left library. Output toggles live in the Live header `Layar` menu (plus F7/F8); Esc closes the stage monitor from either the stage window or the control window.
 - Use `native/src/workspace.rs` for layout and `dialogs*.rs` for modal/window forms. Use service data; never fetch SQLite in UI code.
 - Workspace splitters (left/right columns, schedule/resources, preview list/canvas, live/browser) are resizable. `AppSettings::layout_locked` freezes them; `Alat → Atur ulang tata letak` resets via the layout epoch. Keep these invariants when adding panels; do not hardcode sizes that ignore the lock.
-- `AppSettings::ui_scale` is applied through `Context::set_zoom_factor`; default is 1.25 (125%). UI fonts and controls must remain legible at that scale; avoid layouts that require more than the default window width.
+- `AppSettings::ui_scale` is applied through `Context::set_zoom_factor`; default is 1.0 (100%). UI fonts and controls must remain legible at that scale, and must also tolerate 125–150% when the operator raises it; avoid layouts that require more than the default window width.
 - Every mutation goes through `AppAction`/`WorshipService`; direct field edits are allowed only for UI-only state (text buffers, filters, window toggles).
-- Bible search results may be loaded into Preview without mutating the schedule (`SCRIPTURE_PREVIEW_ID`); Go Live must remain disabled until the operator adds the verse with **+ Jadwal**. The Alkitab resource panel must scroll and keep Pratinjau / + Jadwal reachable at the default 125% UI scale. Bible result text must stay selectable, and the **Salin** action copies reference + verse text. Keep the eframe `clipboard` feature enabled in `native/Cargo.toml`; without it `Context::copy_text` never reaches the Windows clipboard.
+- Bible search is real-time (debounced) and accepts a reference or keyword; the resource panel keeps the active chapter visible in a scrollable body while the search field and Pratinjau / + Jadwal / Salin actions stay in a fixed dock. Keyword hits are highlighted, the focus verse scrolls into view, and chapter/result navigation must not mutate the schedule. A resource preview is loaded without touching the schedule and is immediately Go-Live capable; double-click stages Preview then Live. Verse text must stay selectable, and **Salin** copies reference + verse text. Keep the eframe `clipboard` feature enabled in `native/Cargo.toml`; without it `Context::copy_text` never reaches the Windows clipboard.
 - Long titles must be truncated in headers/transport; do not let labels push controls offscreen.
 - Windows must be centered (`anchor`) for forms, resizable where content scrolls.
 - All user-facing strings are Indonesian; keep production/operator terms (Live, Preview, Schedule, Black, Clear, Logo, Go Live, Alert, VJ) consistent.

@@ -487,7 +487,7 @@ fn settings_dialog(app: &mut NativeApp, ctx: &egui::Context, draft: &mut Setting
                             ComboBox::from_id_salt("ui-scale")
                                 .selected_text(format!("{:.0}%", draft.settings.ui_scale * 100.0))
                                 .show_ui(ui, |ui| {
-                                    for scale in [1.0_f32, 1.1, 1.25, 1.5] {
+                                    for scale in [1.0_f32, 1.1, 1.25, 1.5, 1.75] {
                                         ui.selectable_value(
                                             &mut draft.settings.ui_scale,
                                             scale,

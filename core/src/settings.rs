@@ -111,7 +111,7 @@ impl Default for AppSettings {
             stage_show_notes: true,
             master_volume: 1.0,
             layout_locked: false,
-            ui_scale: 1.25,
+            ui_scale: 1.0,
         }
     }
 }
@@ -273,7 +273,7 @@ mod tests {
         assert_eq!(parsed.language, "id");
         assert_eq!(parsed.song_style.font_family, "Segoe UI");
         assert!(!parsed.layout_locked);
-        assert!((parsed.ui_scale - 1.25).abs() < f32::EPSILON);
+        assert!((parsed.ui_scale - 1.0).abs() < f32::EPSILON);
     }
 
     #[test]
