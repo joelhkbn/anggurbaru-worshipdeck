@@ -16,6 +16,7 @@ use crate::presentation::{
     PresentationEngine, PresentedItem, StagePrivateSnapshot, TransitionConfig,
 };
 use crate::project;
+use crate::rundown;
 use crate::schedule;
 use crate::scripture;
 use crate::settings::{self, AppSettings};
@@ -1578,6 +1579,21 @@ impl WorshipService {
                 pack_media,
             },
         )
+    }
+
+    /// Ekspor rundown jadwal (CSV atau HTML siap cetak) untuk operator.
+    pub fn export_schedule_rundown(
+        &self,
+        schedule_id: &str,
+        target_path: &str,
+        format: &str,
+    ) -> AppResult<String> {
+        let format = rundown::RundownFormat::parse(format)?;
+        let conn = self.db()?;
+        let schedule = schedule::get_schedule(&conn, &self.paths, schedule_id)?;
+        let target = PathBuf::from(target_path);
+        rundown::export(&schedule, &target, format)?;
+        Ok(target.display().to_string())
     }
 
     pub fn import_project(&self, source_path: &str) -> AppResult<ProjectImportReport> {

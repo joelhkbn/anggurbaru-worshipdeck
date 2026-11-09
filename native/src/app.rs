@@ -392,6 +392,14 @@ pub enum Dialog {
         id: String,
         name: String,
     },
+    ConfirmAlertsClear,
+    ConfirmAlertDelete {
+        id: String,
+        name: String,
+    },
+    ConfirmLibraryRestore {
+        path: String,
+    },
     Alerts,
     ImportBible {
         path: String,
@@ -429,6 +437,10 @@ pub enum AppAction {
     AddLogo,
     PreviewItem(String),
     DuplicateItem(String),
+    MoveItem {
+        id: String,
+        delta: i32,
+    },
     DeleteItem(String),
     DeleteItems(Vec<String>),
     DeleteBackgrounds(Vec<String>),
@@ -442,6 +454,7 @@ pub enum AppAction {
     FirstSlide,
     LastSlide,
     JumpSection(String),
+    JumpSlide(usize),
     SetMode(OutputMode),
     CheckSchedule,
     UpdateScheduleInfo(Box<ScheduleInfoForm>),
@@ -478,6 +491,11 @@ pub enum AppAction {
     ExportProject {
         schedule_id: String,
         target_path: String,
+    },
+    ExportScheduleRundown {
+        schedule_id: String,
+        target_path: String,
+        format: String,
     },
     ImportLibrary(String),
     ExportLibrary(String),
@@ -1939,6 +1957,34 @@ impl NativeApp {
                         }
                     }
                 }
+                AppAction::MoveItem { id, delta } => {
+                    if let Some(service) = self.service() {
+                        let Some(schedule) = self.schedule.clone() else {
+                            continue;
+                        };
+                        let mut ids: Vec<String> =
+                            schedule.items.iter().map(|item| item.id.clone()).collect();
+                        let Some(position) = ids.iter().position(|candidate| candidate == &id)
+                        else {
+                            continue;
+                        };
+                        let target = position as i64 + delta as i64;
+                        if target < 0 || target >= ids.len() as i64 {
+                            continue;
+                        }
+                        ids.swap(position, target as usize);
+                        match service.reorder_items(&schedule.id, &ids) {
+                            Ok(updated) => {
+                                self.schedule = Some(updated);
+                                self.selected_item_id = Some(id);
+                                self.dirty_schedules = true;
+                                self.refresh_snapshot();
+                                self.toast("Urutan item diperbarui.", ToastKind::Success);
+                            }
+                            Err(error) => self.error(error),
+                        }
+                    }
+                }
                 AppAction::DeleteItem(id) => {
                     if let Some(service) = self.service() {
                         match service.delete_item(&id) {
@@ -2078,6 +2124,14 @@ impl NativeApp {
                 AppAction::JumpSection(section) => {
                     if let Some(service) = self.service() {
                         if let Err(error) = service.live_jump_section(&section) {
+                            self.error(error);
+                        }
+                        self.refresh_snapshot();
+                    }
+                }
+                AppAction::JumpSlide(number) => {
+                    if let Some(service) = self.service() {
+                        if let Err(error) = service.live_jump_slide(number) {
                             self.error(error);
                         }
                         self.refresh_snapshot();
@@ -2482,16 +2536,46 @@ impl NativeApp {
                         }
                     }
                 }
+                AppAction::ExportScheduleRundown {
+                    schedule_id,
+                    target_path,
+                    format,
+                } => {
+                    if let Some(service) = self.service() {
+                        match service.export_schedule_rundown(&schedule_id, &target_path, &format) {
+                            Ok(path) => {
+                                self.toast(format!("Rundown diekspor: {path}"), ToastKind::Success)
+                            }
+                            Err(error) => self.error(error),
+                        }
+                    }
+                }
                 AppAction::ImportLibrary(path) => {
                     if let Some(service) = self.service() {
                         match service.import_library(&path) {
-                            Ok(_report) => {
+                            Ok(report) => {
                                 self.reload_settings_dependents();
                                 self.load_all_libraries();
                                 self.dirty_schedules = true;
                                 self.reload_schedules();
                                 self.open_initial_schedule();
                                 self.toast("Pustaka dipulihkan dari cadangan.", ToastKind::Success);
+                                if report.restart_recommended {
+                                    self.toast(
+                                        "Mulai ulang aplikasi disarankan agar semua data dimuat ulang."
+                                            .to_string(),
+                                        ToastKind::Info,
+                                    );
+                                }
+                                if !report.warnings.is_empty() {
+                                    self.toast(
+                                        format!(
+                                            "Peringatan restore: {}",
+                                            report.warnings.join(" · ")
+                                        ),
+                                        ToastKind::Info,
+                                    );
+                                }
                             }
                             Err(error) => self.error(error),
                         }
@@ -2571,10 +2655,13 @@ impl NativeApp {
                 }
                 AppAction::ClearVj => {
                     if let Some(service) = self.service() {
-                        if let Err(error) = service.clear_vj_background() {
-                            self.error(error);
+                        match service.clear_vj_background() {
+                            Ok(()) => {
+                                self.refresh_snapshot();
+                                self.toast("VJ direset.".to_string(), ToastKind::Success);
+                            }
+                            Err(error) => self.error(error),
                         }
-                        self.refresh_snapshot();
                     }
                 }
                 AppAction::SaveSettings(settings) => {
@@ -2686,7 +2773,10 @@ impl NativeApp {
 
     pub fn stop_live_media(&mut self) {
         if let Some(service) = self.service_ref() {
-            let _ = service.stop_live_media();
+            if let Err(error) = service.stop_live_media() {
+                self.error(error);
+                return;
+            }
         }
         if let Some(player) = &mut self.live_media {
             player.stop();
@@ -2696,7 +2786,10 @@ impl NativeApp {
 
     pub fn set_live_media_volume(&mut self, volume: f32, muted: bool) {
         if let Some(service) = self.service_ref() {
-            let _ = service.set_live_media_volume(volume, muted);
+            if let Err(error) = service.set_live_media_volume(volume, muted) {
+                self.error(error);
+                return;
+            }
         }
         if let Some(player) = &mut self.live_media {
             player.set_volume(volume * self.settings.master_volume);
@@ -2737,7 +2830,10 @@ impl NativeApp {
 
     pub fn stop_live_audio(&mut self) {
         if let Some(service) = self.service_ref() {
-            let _ = service.stop_live_audio();
+            if let Err(error) = service.stop_live_audio() {
+                self.error(error);
+                return;
+            }
         }
         if let Some(player) = &mut self.live_audio {
             player.stop();
@@ -2747,7 +2843,10 @@ impl NativeApp {
 
     pub fn set_live_audio_volume(&mut self, volume: f32, muted: bool) {
         if let Some(service) = self.service_ref() {
-            let _ = service.set_live_audio_volume(volume, muted);
+            if let Err(error) = service.set_live_audio_volume(volume, muted) {
+                self.error(error);
+                return;
+            }
         }
         if let Some(player) = &mut self.live_audio {
             player.set_volume(volume * self.settings.master_volume);
@@ -3244,6 +3343,19 @@ impl NativeApp {
             }
             if has_schedule && input.consume_key(Modifiers::CTRL, Key::S) {
                 requested.push(AppAction::SaveSchedule);
+            }
+            if has_schedule && no_focus {
+                let moving = self.selected_item_id.clone();
+                if input.consume_key(Modifiers::ALT, Key::ArrowUp) {
+                    if let Some(id) = moving.clone() {
+                        requested.push(AppAction::MoveItem { id, delta: -1 });
+                    }
+                }
+                if input.consume_key(Modifiers::ALT, Key::ArrowDown) {
+                    if let Some(id) = moving {
+                        requested.push(AppAction::MoveItem { id, delta: 1 });
+                    }
+                }
             }
             if has_live && input.consume_key(Modifiers::CTRL, Key::B) {
                 requested.push(AppAction::SetMode(if mode == OutputMode::Black {

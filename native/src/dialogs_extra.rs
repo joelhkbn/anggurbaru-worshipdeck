@@ -1,5 +1,5 @@
 use crate::app::{
-    AppAction, BackgroundForm, EasyWorshipBibleImportForm, EasyWorshipImportForm,
+    AppAction, BackgroundForm, Dialog, EasyWorshipBibleImportForm, EasyWorshipImportForm,
     EasyWorshipScheduleImportForm, ItemSettingsForm, LiveBrowserTab, NativeApp, ScheduleInfoForm,
 };
 use crate::hints::DisabledHint;
@@ -342,7 +342,7 @@ pub fn background_editor_dialog(
     })
     .open(&mut open)
     .default_size([540.0, 470.0])
-    .resizable(false)
+    .resizable(true)
     .collapsible(false)
     .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
     .show(ctx, |ui| {
@@ -352,95 +352,109 @@ pub fn background_editor_dialog(
                 .color(p.muted),
         );
         ui.add_space(6.0);
-        egui::Grid::new("background-form")
-            .num_columns(2)
-            .spacing([10.0, 8.0])
+        egui::ScrollArea::vertical()
+            .id_salt("background-form-scroll")
+            .max_height((ui.available_height() - 56.0).max(180.0))
+            .auto_shrink([false, true])
             .show(ui, |ui| {
-                ui.label("Nama");
-                ui.add(TextEdit::singleline(&mut form.name).desired_width(300.0));
-                ui.end_row();
-                ui.label("Jenis");
-                ComboBox::from_id_salt("background-kind")
-                    .selected_text(kind_label(&form.kind))
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut form.kind, "color".into(), "Warna");
-                        ui.selectable_value(&mut form.kind, "gradient".into(), "Gradasi");
-                        ui.selectable_value(&mut form.kind, "image".into(), "Gambar");
-                        ui.selectable_value(&mut form.kind, "video".into(), "Video");
-                    });
-                ui.end_row();
-                if form.kind == "color" {
-                    ui.label("Warna");
-                    color_row(ui, &mut form.color);
-                    ui.end_row();
-                } else if form.kind == "gradient" {
-                    ui.label("Warna awal");
-                    color_row(ui, &mut form.gradient_from);
-                    ui.end_row();
-                    ui.label("Warna akhir");
-                    color_row(ui, &mut form.gradient_to);
-                    ui.end_row();
-                    ui.label("Sudut");
-                    ui.add(
-                        egui::DragValue::new(&mut form.gradient_angle)
-                            .range(0..=360)
-                            .suffix("°"),
-                    );
-                    ui.end_row();
-                } else {
-                    ui.label("Media");
-                    ui.horizontal(|ui| {
-                        let selected = form
-                            .asset_id
-                            .as_deref()
-                            .and_then(|id| assets.iter().find(|a| a.id == id))
-                            .map(|a| a.name.clone())
-                            .unwrap_or_else(|| "Pilih media…".into());
-                        ComboBox::from_id_salt("background-asset")
-                            .selected_text(selected)
-                            .width(250.0)
+                egui::Grid::new("background-form")
+                    .num_columns(2)
+                    .spacing([10.0, 8.0])
+                    .show(ui, |ui| {
+                        ui.label("Nama");
+                        ui.add(TextEdit::singleline(&mut form.name).desired_width(300.0));
+                        ui.end_row();
+                        ui.label("Jenis");
+                        ComboBox::from_id_salt("background-kind")
+                            .selected_text(kind_label(&form.kind))
                             .show_ui(ui, |ui| {
-                                for asset in &assets {
-                                    if ui
-                                        .selectable_label(
-                                            form.asset_id.as_deref() == Some(&asset.id),
-                                            &asset.name,
-                                        )
-                                        .clicked()
-                                    {
-                                        form.asset_id = Some(asset.id.clone());
-                                    }
+                                ui.selectable_value(&mut form.kind, "color".into(), "Warna");
+                                ui.selectable_value(&mut form.kind, "gradient".into(), "Gradasi");
+                                ui.selectable_value(&mut form.kind, "image".into(), "Gambar");
+                                ui.selectable_value(&mut form.kind, "video".into(), "Video");
+                            });
+                        ui.end_row();
+                        if form.kind == "color" {
+                            ui.label("Warna");
+                            color_row(ui, &mut form.color);
+                            ui.end_row();
+                        } else if form.kind == "gradient" {
+                            ui.label("Warna awal");
+                            color_row(ui, &mut form.gradient_from);
+                            ui.end_row();
+                            ui.label("Warna akhir");
+                            color_row(ui, &mut form.gradient_to);
+                            ui.end_row();
+                            ui.label("Sudut");
+                            ui.add(
+                                egui::DragValue::new(&mut form.gradient_angle)
+                                    .range(0..=360)
+                                    .suffix("°"),
+                            );
+                            ui.end_row();
+                        } else {
+                            ui.label("Media");
+                            ui.horizontal(|ui| {
+                                let selected = form
+                                    .asset_id
+                                    .as_deref()
+                                    .and_then(|id| assets.iter().find(|a| a.id == id))
+                                    .map(|a| a.name.clone())
+                                    .unwrap_or_else(|| "Pilih media…".into());
+                                ComboBox::from_id_salt("background-asset")
+                                    .selected_text(selected)
+                                    .width(250.0)
+                                    .show_ui(ui, |ui| {
+                                        for asset in &assets {
+                                            if ui
+                                                .selectable_label(
+                                                    form.asset_id.as_deref() == Some(&asset.id),
+                                                    &asset.name,
+                                                )
+                                                .clicked()
+                                            {
+                                                form.asset_id = Some(asset.id.clone());
+                                            }
+                                        }
+                                    });
+                                if ui.button("Impor…").clicked() {
+                                    app.request(AppAction::ImportMedia);
                                 }
                             });
-                        if ui.button("Impor…").clicked() {
-                            app.request(AppAction::ImportMedia);
+                            ui.end_row();
+                            ui.label("Fit");
+                            ComboBox::from_id_salt("background-fit")
+                                .selected_text(&form.fit)
+                                .show_ui(ui, |ui| {
+                                    for fit in ["cover", "contain", "stretch"] {
+                                        ui.selectable_value(
+                                            &mut form.fit,
+                                            fit.to_string(),
+                                            match fit {
+                                                "cover" => "Penuhi",
+                                                "contain" => "Muat",
+                                                _ => "Regangkan",
+                                            },
+                                        );
+                                    }
+                                });
+                            ui.end_row();
                         }
+                        ui.label("Global");
+                        ui.checkbox(
+                            &mut form.is_global_default,
+                            "Jadikan latar default seluruh jadwal",
+                        );
+                        ui.end_row();
                     });
-                    ui.end_row();
-                    ui.label("Fit");
-                    ComboBox::from_id_salt("background-fit")
-                        .selected_text(&form.fit)
-                        .show_ui(ui, |ui| {
-                            for fit in ["cover", "contain", "stretch"] {
-                                ui.selectable_value(&mut form.fit, fit.to_string(), fit);
-                            }
-                        });
-                    ui.end_row();
+                if matches!(form.kind.as_str(), "image" | "video") && assets.is_empty() {
+                    ui.label(
+                        RichText::new("Belum ada media gambar/video. Impor media terlebih dahulu.")
+                            .small()
+                            .color(p.warning),
+                    );
                 }
-                ui.label("Global");
-                ui.checkbox(
-                    &mut form.is_global_default,
-                    "Jadikan latar default seluruh jadwal",
-                );
-                ui.end_row();
             });
-        if matches!(form.kind.as_str(), "image" | "video") && assets.is_empty() {
-            ui.label(
-                RichText::new("Belum ada media gambar/video. Impor media terlebih dahulu.")
-                    .small()
-                    .color(p.warning),
-            );
-        }
         ui.add_space(10.0);
         ui.separator();
         ui.horizontal(|ui| {
@@ -705,10 +719,7 @@ pub fn alerts_window(app: &mut NativeApp, ctx: &egui::Context) -> bool {
                         });
                     }
                     if ui.button("Bersihkan semua antrean alert").clicked() {
-                        if let Some(service) = app.service_ref() {
-                            let _ = service.clear_alerts();
-                        }
-                        app.refresh_snapshot();
+                        app.dialog = Dialog::ConfirmAlertsClear;
                     }
                     ui.add_space(8.0);
                     ui.separator();
@@ -722,7 +733,7 @@ pub fn alerts_window(app: &mut NativeApp, ctx: &egui::Context) -> bool {
                     ui.horizontal(|ui| {
                         ComboBox::from_id_salt("alert-category")
                             .selected_text(match app.alert_category.as_str() {
-                                "nursery" => "Nursery",
+                                "nursery" => "Anak",
                                 "general" => "Umum",
                                 "stage" => "Panggung",
                                 _ => "Pesan",
@@ -736,7 +747,7 @@ pub fn alerts_window(app: &mut NativeApp, ctx: &egui::Context) -> bool {
                                 ui.selectable_value(
                                     &mut app.alert_category,
                                     "nursery".into(),
-                                    "Nursery",
+                                    "Anak",
                                 );
                                 ui.selectable_value(
                                     &mut app.alert_category,
@@ -815,10 +826,10 @@ pub fn alerts_window(app: &mut NativeApp, ctx: &egui::Context) -> bool {
                             ui.label(RichText::new(&preset.text).size(11.5).color(p.text));
                             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                                 if ui.button("Hapus").clicked() {
-                                    if let Some(service) = app.service_ref() {
-                                        let _ = service.delete_alert(&preset.id);
-                                    }
-                                    app.reload_alerts();
+                                    app.dialog = Dialog::ConfirmAlertDelete {
+                                        id: preset.id.clone(),
+                                        name: preset.text.clone(),
+                                    };
                                 }
                                 if ui.button("Tampilkan").clicked() {
                                     if let Some(service) = app.service_ref() {
@@ -834,6 +845,114 @@ pub fn alerts_window(app: &mut NativeApp, ctx: &egui::Context) -> bool {
     if !open {
         close = true;
     }
+    close
+}
+
+pub fn confirm_clear_alerts(app: &mut NativeApp, ctx: &egui::Context) -> bool {
+    let mut close = false;
+    let p = app.theme.palette;
+    egui::Modal::new(egui::Id::unique("confirm-alerts-clear"))
+        .frame(dialog_frame(&p))
+        .show(ctx, |ui| {
+            ui.set_min_width(420.0);
+            ui.heading("Bersihkan semua antrean alert?");
+            ui.label(
+                "Alert yang sedang tampil di layar audiens dan panggung akan disembunyikan. Aksi ini tidak dapat dibatalkan.",
+            );
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui
+                    .add(
+                        Button::new(RichText::new("Bersihkan").color(Color32::WHITE))
+                            .fill(p.danger),
+                    )
+                    .clicked()
+                {
+                    if let Some(service) = app.service_ref() {
+                        if let Err(error) = service.clear_alerts() {
+                            app.error(error);
+                        } else {
+                            app.reload_alerts();
+                        }
+                    }
+                    app.refresh_snapshot();
+                    close = true;
+                }
+                if ui.button("Batal").clicked() {
+                    close = true;
+                }
+            });
+        });
+    close
+}
+
+pub fn confirm_delete_alert(
+    app: &mut NativeApp,
+    ctx: &egui::Context,
+    id: &str,
+    name: &str,
+) -> bool {
+    let mut close = false;
+    let p = app.theme.palette;
+    egui::Modal::new(egui::Id::unique("confirm-alert-delete"))
+        .frame(dialog_frame(&p))
+        .show(ctx, |ui| {
+            ui.set_min_width(400.0);
+            ui.heading("Hapus preset alert?");
+            ui.label(format!("Preset \"{name}\" akan dihapus."));
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui
+                    .add(Button::new(RichText::new("Hapus").color(Color32::WHITE)).fill(p.danger))
+                    .clicked()
+                {
+                    if let Some(service) = app.service_ref() {
+                        if let Err(error) = service.delete_alert(id) {
+                            app.error(error);
+                        } else {
+                            app.reload_alerts();
+                        }
+                    }
+                    close = true;
+                }
+                if ui.button("Batal").clicked() {
+                    close = true;
+                }
+            });
+        });
+    close
+}
+
+pub fn confirm_restore_library(app: &mut NativeApp, ctx: &egui::Context, path: &str) -> bool {
+    let mut close = false;
+    let p = app.theme.palette;
+    egui::Modal::new(egui::Id::unique("confirm-library-restore"))
+        .frame(dialog_frame(&p))
+        .show(ctx, |ui| {
+            ui.set_min_width(460.0);
+            ui.heading("Pulihkan pustaka dari cadangan?");
+            ui.label(
+                "Seluruh pustaka aktif (lagu, alkitab, media, latar, jadwal) diganti dengan isi cadangan. Cadangan otomatis dibuat sebelum proses ini.",
+            );
+            ui.add_space(4.0);
+            ui.label(RichText::new(path).small().monospace().color(p.muted));
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui
+                    .add(
+                        Button::new(RichText::new("Pulihkan").color(Color32::WHITE))
+                            .fill(p.danger),
+                    )
+                    .clicked()
+                {
+                    app.request(AppAction::ImportLibrary(path.to_string()));
+                    close = true;
+                }
+                if ui.button("Batal").clicked() {
+                    close = true;
+                }
+            });
+        });
     close
 }
 

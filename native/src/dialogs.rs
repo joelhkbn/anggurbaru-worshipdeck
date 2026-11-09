@@ -56,6 +56,15 @@ pub fn show(app: &mut NativeApp, ctx: &egui::Context) {
         Dialog::ConfirmMediaDelete { id, name } => {
             close = crate::dialogs_extra::confirm_delete_media(app, ctx, id, name);
         }
+        Dialog::ConfirmAlertsClear => {
+            close = crate::dialogs_extra::confirm_clear_alerts(app, ctx);
+        }
+        Dialog::ConfirmAlertDelete { id, name } => {
+            close = crate::dialogs_extra::confirm_delete_alert(app, ctx, id, name);
+        }
+        Dialog::ConfirmLibraryRestore { path } => {
+            close = crate::dialogs_extra::confirm_restore_library(app, ctx, path);
+        }
         Dialog::Alerts => {
             close = crate::dialogs_extra::alerts_window(app, ctx);
         }
@@ -1021,6 +1030,7 @@ fn shortcuts_dialog(app: &mut NativeApp, ctx: &egui::Context) -> bool {
         ("F5", "Go Live dari Preview"),
         ("F6", "Hentikan Live"),
         ("Ctrl+S", "Simpan jadwal"),
+        ("Alt+↑ / Alt+↓", "Naikkan / turunkan item jadwal terpilih"),
         ("Ctrl+B", "Blackout on/off"),
         ("Ctrl+Shift+C", "Clear text on/off"),
         ("Ctrl+L", "Logo on/off"),
@@ -1041,24 +1051,30 @@ fn shortcuts_dialog(app: &mut NativeApp, ctx: &egui::Context) -> bool {
                 });
             });
             ui.add_space(8.0);
-            egui::Grid::new("shortcuts-grid")
-                .num_columns(2)
-                .spacing([18.0, 7.0])
+            egui::ScrollArea::vertical()
+                .id_salt("shortcuts-scroll")
+                .max_height((ui.available_height() - 56.0).max(160.0))
+                .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    for (keys, action) in rows {
-                        ui.label(RichText::new(keys).monospace().strong().color(p.accent));
-                        ui.label(action);
-                        ui.end_row();
-                    }
+                    egui::Grid::new("shortcuts-grid")
+                        .num_columns(2)
+                        .spacing([18.0, 7.0])
+                        .show(ui, |ui| {
+                            for (keys, action) in rows {
+                                ui.label(RichText::new(keys).monospace().strong().color(p.accent));
+                                ui.label(action);
+                                ui.end_row();
+                            }
+                        });
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new(
+                            "Pintasan nonaktif saat fokus berada di kolom teks atau dialog terbuka.",
+                        )
+                        .small()
+                        .color(p.muted),
+                    );
                 });
-            ui.add_space(8.0);
-            ui.label(
-                RichText::new(
-                    "Pintasan nonaktif saat fokus berada di kolom teks atau dialog terbuka.",
-                )
-                .small()
-                .color(p.muted),
-            );
         });
     close
 }

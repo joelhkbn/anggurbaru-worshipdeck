@@ -10,6 +10,7 @@ pub mod models;
 pub mod paths;
 pub mod presentation;
 pub mod project;
+pub mod rundown;
 pub mod schedule;
 pub mod scripture;
 pub mod service;

@@ -287,6 +287,9 @@ pub struct ControlSnapshot {
     pub master_volume: f32,
     pub min_font_px: u32,
     pub can_go_live: bool,
+    /// True saat operator memasang latar VJ pada output Live (menimpa latar item).
+    #[serde(default)]
+    pub vj_active: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -955,6 +958,10 @@ impl PresentationEngine {
             stage_alert: self.stage_alert.clone(),
             master_volume: self.config.master_volume,
             min_font_px: self.config.min_font_px,
+            vj_active: self
+                .live
+                .as_ref()
+                .is_some_and(|live| live.background_override.is_some()),
         }
     }
 

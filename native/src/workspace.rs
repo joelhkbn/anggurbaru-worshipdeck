@@ -142,7 +142,9 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
                 if let Some(path) =
                     platform::pick_file("Pulihkan pustaka", "Cadangan Worship Deck", &["abbackup"])
                 {
-                    app.request(AppAction::ImportLibrary(path.display().to_string()));
+                    app.dialog = Dialog::ConfirmLibraryRestore {
+                        path: path.display().to_string(),
+                    };
                 }
                 ui.close();
             }
@@ -169,6 +171,56 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
                     platform::pick_file("Impor proyek jadwal", "Proyek Worship Deck", &["abw"])
                 {
                     app.request(AppAction::ImportProject(path.display().to_string()));
+                }
+                ui.close();
+            }
+            if ui
+                .add_enabled(
+                    app.schedule.is_some(),
+                    Button::new("Cetak rundown jadwal (HTML)…"),
+                )
+                .disabled_hint(NEED_SCHEDULE)
+                .clicked()
+            {
+                if let (Some(id), Some(path)) = (
+                    app.schedule_id(),
+                    platform::save_file(
+                        "Cetak rundown jadwal",
+                        "rundown-ibahan.html",
+                        "Dokumen HTML",
+                        &["html"],
+                    ),
+                ) {
+                    app.request(AppAction::ExportScheduleRundown {
+                        schedule_id: id,
+                        target_path: path.display().to_string(),
+                        format: "html".to_string(),
+                    });
+                }
+                ui.close();
+            }
+            if ui
+                .add_enabled(
+                    app.schedule.is_some(),
+                    Button::new("Ekspor rundown jadwal (CSV)…"),
+                )
+                .disabled_hint(NEED_SCHEDULE)
+                .clicked()
+            {
+                if let (Some(id), Some(path)) = (
+                    app.schedule_id(),
+                    platform::save_file(
+                        "Ekspor rundown jadwal",
+                        "rundown-ibahan.csv",
+                        "Berkas CSV",
+                        &["csv"],
+                    ),
+                ) {
+                    app.request(AppAction::ExportScheduleRundown {
+                        schedule_id: id,
+                        target_path: path.display().to_string(),
+                        format: "csv".to_string(),
+                    });
                 }
                 ui.close();
             }
@@ -573,7 +625,7 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
                     .monospace()
                     .color(p.muted),
             );
-            ui.label(RichText::new("WORKSPACE NATIVE").small().color(p.faint));
+            ui.label(RichText::new("ANGGUR BARU 2.0").small().color(p.faint));
         });
     });
     ui.add_space(3.0);
@@ -606,8 +658,12 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
             ui,
             "♪",
             "Tambah lagu terpilih ke jadwal",
-            app.schedule.is_some(),
-            NEED_SCHEDULE,
+            app.schedule.is_some() && app.selected_song_id.is_some(),
+            if app.schedule.is_some() {
+                "Pilih lagu di katalog dulu."
+            } else {
+                NEED_SCHEDULE
+            },
         )
         .clicked()
         {
@@ -1121,6 +1177,32 @@ fn draw_schedule(app: &mut NativeApp, ui: &mut Ui) {
                     }
                     if ui.button("Duplikat item").clicked() {
                         context_action = Some(AppAction::DuplicateItem(item.id.clone()));
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui
+                        .add_enabled(index > 0, Button::new("Naikkan item (Alt+↑)"))
+                        .disabled_hint("Item sudah paling atas.")
+                        .clicked()
+                    {
+                        context_action = Some(AppAction::MoveItem {
+                            id: item.id.clone(),
+                            delta: -1,
+                        });
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(
+                            index + 1 < schedule.items.len(),
+                            Button::new("Turunkan item (Alt+↓)"),
+                        )
+                        .disabled_hint("Item sudah paling bawah.")
+                        .clicked()
+                    {
+                        context_action = Some(AppAction::MoveItem {
+                            id: item.id.clone(),
+                            delta: 1,
+                        });
                         ui.close();
                     }
                     if ui.button("Hapus item…").clicked() {
@@ -2149,13 +2231,20 @@ fn draw_preview(app: &mut NativeApp, ui: &mut Ui) {
             }
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let can_next_preview = preview
+                .as_ref()
+                .is_some_and(|view| view.slide_index + 1 < view.slide_count.max(1));
             if ui
                 .add_enabled(
-                    preview.is_some(),
+                    can_next_preview,
                     Button::new(RichText::new("›").size(14.0)).frame(false),
                 )
                 .on_hover_text("Slide Preview berikutnya")
-                .disabled_hint("Belum ada item di Preview.")
+                .disabled_hint(if preview.is_some() {
+                    "Sudah di slide terakhir."
+                } else {
+                    "Belum ada item di Preview."
+                })
                 .clicked()
             {
                 if let Some(service) = app.service_ref() {
@@ -2515,7 +2604,7 @@ fn draw_live_stage(app: &mut NativeApp, ui: &mut Ui) {
             .inner_margin(Margin::symmetric(7, 2))
             .show(ui, |ui| {
                 ui.label(
-                    RichText::new(if live.is_some() { "● ON AIR" } else { "SIAP" })
+                    RichText::new(if live.is_some() { "● LIVE" } else { "SIAP" })
                         .size(10.0)
                         .strong()
                         .color(if live.is_some() {
@@ -2525,11 +2614,15 @@ fn draw_live_stage(app: &mut NativeApp, ui: &mut Ui) {
                         }),
                 );
             });
+        if control.as_ref().is_some_and(|c| c.vj_active) {
+            ui.label(RichText::new("VJ").small().strong().color(p.accent))
+                .on_hover_text("Latar VJ aktif menimpa latar item");
+        }
         if mode != OutputMode::Normal {
             ui.label(
                 RichText::new(match mode {
                     OutputMode::Black => "BLACK",
-                    OutputMode::ClearText => "CLEAR",
+                    OutputMode::ClearText => "CLEAR TEXT",
                     OutputMode::Logo => "LOGO",
                     OutputMode::Normal => "",
                 })
@@ -2727,22 +2820,33 @@ fn draw_live_stage(app: &mut NativeApp, ui: &mut Ui) {
         }
         if ui
             .add_enabled(
-                has_live,
+                has_live && live.as_ref().is_some_and(|view| view.slide_index > 0),
                 Button::new(RichText::new("‹").size(15.0)).frame(false),
             )
             .on_hover_text("Slide sebelumnya (P atau panah atas)")
-            .disabled_hint(NEED_LIVE)
+            .disabled_hint(if has_live {
+                "Sudah di slide pertama."
+            } else {
+                NEED_LIVE
+            })
             .clicked()
         {
             app.request(AppAction::PreviousSlide);
         }
         if ui
             .add_enabled(
-                has_live,
+                has_live
+                    && live
+                        .as_ref()
+                        .is_some_and(|view| view.slide_index + 1 < view.slide_count.max(1)),
                 Button::new(RichText::new("›").size(15.0)).frame(false),
             )
             .on_hover_text("Slide berikutnya (N atau panah bawah)")
-            .disabled_hint(NEED_LIVE)
+            .disabled_hint(if has_live {
+                "Sudah di slide terakhir."
+            } else {
+                NEED_LIVE
+            })
             .clicked()
         {
             app.request(AppAction::NextSlide);
@@ -2777,6 +2881,32 @@ fn draw_live_stage(app: &mut NativeApp, ui: &mut Ui) {
         });
     });
     if let Some(view) = &live {
+        if view.slide_count > 1 {
+            ui.add_space(2.0);
+            egui::ScrollArea::horizontal()
+                .id_salt("live-slides")
+                .max_height(26.0)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        for index in 0..view.slide_count {
+                            let active = index == view.slide_index;
+                            if ui
+                                .add(
+                                    Button::new(RichText::new(format!("{}", index + 1)).size(10.0))
+                                        .fill(if active { p.live } else { p.panel_alt })
+                                        .stroke(Stroke::new(1.0, p.border_soft))
+                                        .corner_radius(4.0)
+                                        .min_size(Vec2::new(22.0, 18.0)),
+                                )
+                                .on_hover_text(format!("Lompat ke slide {}", index + 1))
+                                .clicked()
+                            {
+                                app.request(AppAction::JumpSlide(index + 1));
+                            }
+                        }
+                    });
+                });
+        }
         if !view.sections.is_empty() {
             ui.add_space(2.0);
             egui::ScrollArea::horizontal()
@@ -3178,9 +3308,16 @@ fn draw_background_grid(app: &mut NativeApp, ui: &mut Ui) {
             vj = app.selected_background_id.clone();
         }
         if ui
-            .add_enabled(live, Button::new(RichText::new("Reset VJ").size(10.5)))
+            .add_enabled(
+                live && app.control.as_ref().is_some_and(|c| c.vj_active),
+                Button::new(RichText::new("Reset VJ").size(10.5)),
+            )
             .on_hover_text("Kembalikan background Live ke latar item")
-            .disabled_hint(NEED_LIVE)
+            .disabled_hint(if live {
+                "Tidak ada VJ aktif."
+            } else {
+                NEED_LIVE
+            })
             .clicked()
         {
             app.request(AppAction::ClearVj);
@@ -3222,6 +3359,7 @@ fn draw_background_grid(app: &mut NativeApp, ui: &mut Ui) {
     let mut delete_id = None;
     let mut vj_id = None;
     let mut global_id = None;
+    let mut create_background = false;
     let available = (ui.available_width() - 6.0).max(80.0);
     let columns = ((available / 190.0).floor() as usize).clamp(2, 4);
     let gap = 5.0;
@@ -3235,7 +3373,19 @@ fn draw_background_grid(app: &mut NativeApp, ui: &mut Ui) {
             if backgrounds.is_empty() {
                 ui.add_space(12.0);
                 ui.vertical_centered(|ui| {
-                    ui.label(RichText::new("Belum ada latar").color(p.muted));
+                    ui.label(RichText::new("Belum ada latar tersimpan.").color(p.muted));
+                    ui.add_space(2.0);
+                    ui.label(
+                        RichText::new(
+                            "Buat latar warna/gradasi di sini, atau impor gambar dan video lewat katalog Media.",
+                        )
+                        .small()
+                        .color(p.faint),
+                    );
+                    ui.add_space(6.0);
+                    if ui.button("+ Latar baru").clicked() {
+                        create_background = true;
+                    }
                 });
                 return;
             }
@@ -3453,6 +3603,9 @@ fn draw_background_grid(app: &mut NativeApp, ui: &mut Ui) {
     }
     if let Some(id) = global_id {
         app.request(AppAction::SetGlobalBackground(id));
+    }
+    if create_background {
+        app.open_background_editor(None);
     }
 }
 
