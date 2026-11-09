@@ -455,6 +455,18 @@ pub enum AppAction {
     LastSlide,
     JumpSection(String),
     JumpSlide(usize),
+    BulkRelink {
+        schedule_id: String,
+        folder: String,
+    },
+    ExportSongsJson {
+        target_path: String,
+        song_ids: Vec<String>,
+    },
+    ImportSongsJson {
+        source_path: String,
+        duplicate_policy: String,
+    },
     SetMode(OutputMode),
     CheckSchedule,
     UpdateScheduleInfo(Box<ScheduleInfoForm>),
@@ -2135,6 +2147,82 @@ impl NativeApp {
                             self.error(error);
                         }
                         self.refresh_snapshot();
+                    }
+                }
+                AppAction::BulkRelink {
+                    schedule_id,
+                    folder,
+                } => {
+                    if let Some(service) = self.service() {
+                        match service.bulk_relink_assets(&schedule_id, &folder) {
+                            Ok(report) => {
+                                let remaining = report.remaining.len();
+                                self.schedule = Some(report.schedule);
+                                self.dirty_schedules = true;
+                                self.refresh_snapshot();
+                                self.toast(
+                                    format!(
+                                        "{} aset disambungkan ulang, {remaining} masih hilang.",
+                                        report.relinked
+                                    ),
+                                    if remaining == 0 {
+                                        ToastKind::Success
+                                    } else {
+                                        ToastKind::Info
+                                    },
+                                );
+                                if !report.warnings.is_empty() {
+                                    self.toast(
+                                        format!(
+                                            "Peringatan relink: {}",
+                                            report.warnings.join(" · ")
+                                        ),
+                                        ToastKind::Info,
+                                    );
+                                }
+                            }
+                            Err(error) => self.error(error),
+                        }
+                    }
+                }
+                AppAction::ExportSongsJson {
+                    target_path,
+                    song_ids,
+                } => {
+                    if let Some(service) = self.service() {
+                        match service.export_songs_json(&target_path, &song_ids) {
+                            Ok(count) => self.toast(
+                                format!("{count} lagu diekspor ke JSON."),
+                                ToastKind::Success,
+                            ),
+                            Err(error) => self.error(error),
+                        }
+                    }
+                }
+                AppAction::ImportSongsJson {
+                    source_path,
+                    duplicate_policy,
+                } => {
+                    if let Some(service) = self.service() {
+                        match service.import_songs_json(&source_path, &duplicate_policy) {
+                            Ok(report) => {
+                                self.load_all_libraries();
+                                self.toast(
+                                    format!("{} lagu diimpor.", report.imported.len()),
+                                    ToastKind::Success,
+                                );
+                                if !report.warnings.is_empty() {
+                                    self.toast(
+                                        format!(
+                                            "Peringatan impor: {}",
+                                            report.warnings.join(" · ")
+                                        ),
+                                        ToastKind::Info,
+                                    );
+                                }
+                            }
+                            Err(error) => self.error(error),
+                        }
                     }
                 }
                 AppAction::SetMode(mode) => {

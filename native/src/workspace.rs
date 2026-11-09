@@ -383,6 +383,32 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
                 ui.close();
             }
             let has_song = app.selected_song_id.is_some();
+            if ui.button("Impor lagu dari berkas JSON…").clicked() {
+                if let Some(path) = platform::pick_file("Impor lagu", "Bundel lagu JSON", &["json"])
+                {
+                    app.request(AppAction::ImportSongsJson {
+                        source_path: path.display().to_string(),
+                        duplicate_policy: "skip".to_string(),
+                    });
+                }
+                ui.close();
+            }
+            if ui
+                .add_enabled(has_song, Button::new("Ekspor lagu terpilih (JSON)…"))
+                .disabled_hint("Pilih lagu dulu.")
+                .clicked()
+            {
+                if let (Some(id), Some(path)) = (
+                    app.selected_song_id.clone(),
+                    platform::save_file("Ekspor lagu", "lagu.json", "Bundel lagu JSON", &["json"]),
+                ) {
+                    app.request(AppAction::ExportSongsJson {
+                        target_path: path.display().to_string(),
+                        song_ids: vec![id],
+                    });
+                }
+                ui.close();
+            }
             if ui
                 .add_enabled(has_song, Button::new("Edit lagu terpilih…"))
                 .disabled_hint("Pilih lagu dulu.")

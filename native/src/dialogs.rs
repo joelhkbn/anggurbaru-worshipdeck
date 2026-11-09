@@ -865,6 +865,36 @@ fn check_dialog(
                 .small()
                 .color(p.muted),
             );
+            let has_missing = report
+                .issues
+                .iter()
+                .any(|issue| issue.path.is_some() && issue.item_id.is_some());
+            if has_missing {
+                ui.horizontal(|ui| {
+                    if ui
+                        .button("Relink massal dari folder…")
+                        .on_hover_text(
+                            "Cari semua berkas hilang di satu folder lalu sambungkan otomatis berdasarkan nama berkas",
+                        )
+                        .clicked()
+                    {
+                        if let Some(folder) = platform::pick_folder("Folder sumber media") {
+                            if let Some(id) = app.schedule_id() {
+                                app.request(AppAction::BulkRelink {
+                                    schedule_id: id,
+                                    folder: folder.display().to_string(),
+                                });
+                            }
+                            close = true;
+                        }
+                    }
+                    ui.label(
+                        RichText::new("Atau gunakan Relink… per item.")
+                            .small()
+                            .color(p.faint),
+                    );
+                });
+            }
             ui.add_space(6.0);
             if report.issues.is_empty() {
                 ui.label(
