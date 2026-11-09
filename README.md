@@ -17,7 +17,7 @@ Tampilan mengikuti alur EasyWorship 2009: Schedule + Pustaka di kiri, daftar sli
 - **Lagu** — editor lagu native, metadata, CCLI, favorit, parser lirik `[Verse 1]`, `[Chorus]`, `[Bridge]`, style per lagu, pemeliharaan style slide lama.
 - **Impor EasyWorship 2009** — baca `Songs.DB`/`Songs.MB`/`Songs.VAL` atau arsip `.dat` secara **read-only** tanpa BDE; lirik RTF dikonversi menjadi slide, metadata dan gaya dasar dipetakan, duplikat dapat dilewati.
 - **Impor jadwal `.ews`** — membaca header, record v5, dan blob lirik zlib EasyWorship secara read-only; lagu dimasukkan ke pustaka dan jadwal baru dengan urutan yang dipertahankan. Item Alkitab/media/PowerPoint/DVD/audio dilewati dengan peringatan (belum ditebak).
-- **Alkitab** — paket bawaan **AYT (Indonesia)** dan **WEB (English)** dengan atribusi/lisensi, impor JSON berlisensi, impor **`.ewb` EasyWorship** (66 kitab, teks zlib/cp1252) dengan metadata lisensi yang wajib diisi pengguna, multi-versi, **pencarian referensi/kata kunci realtime**, tampilan **satu pasal penuh** yang dapat digulir dengan **highlight kata kunci**, navigasi pasal dan hasil pencarian. **Pratinjau ayat tanpa mengubah jadwal** dan langsung siap Go Live (klik dua kali ayat: Preview, klik dua kali lagi: Live); **+ Jadwal** menambahkan ke jadwal, satu/beberapa ayat per slide, referensi opsional. **Teks ayat dapat dipilih dan disalin** (Ctrl+C atau tombol **Salin**).
+- **Alkitab** — paket bawaan **AYT (Indonesia)** dan **WEB (English)** dengan atribusi/lisensi, impor JSON berlisensi, impor **`.ewb` EasyWorship** (66 kitab, teks zlib/cp1252) dengan metadata lisensi yang wajib diisi pengguna, multi-versi, **pencarian referensi/kata kunci realtime**, tampilan **satu pasal penuh** yang dapat digulir dengan **highlight kata kunci**, navigasi pasal dan hasil pencarian. **Pratinjau ayat tanpa mengubah jadwal** dan langsung siap Go Live (klik dua kali ayat: Preview, klik dua kali lagi: Live); **pilih beberapa ayat** dengan klik ayat bersebelahan, **Shift+klik** untuk rentang, atau **Ctrl+klik** untuk menambah/menghapus, lalu ayat-ayat tersebut menjadi **satu slide gabungan** dengan referensi rentang (mis. `Kejadian 18:1-2`); **+ Jadwal** menambahkan ke jadwal, satu/beberapa ayat per slide, referensi opsional. **Teks ayat dapat dipilih dan disalin** (Ctrl+C atau tombol **Salin**).
 - **Bandingkan 2 versi** — tampilkan referensi yang sama dalam dua terjemahan sekaligus, baik bertumpuk di panel maupun di jendela perbandingan dua kolom; dapat menambahkan keduanya ke jadwal sebagai dua item berurutan.
 - **Media** — impor gambar/video/audio asli; pustaka terkelola; video H.264/AAC MP4, audio MP3/WAV; playback Media Foundation + WASAPI; fit/volume; hapus dengan cek pemakaian. **Video media diputar sekali (tidak loop)**; **audio latar dapat diulang**. **Video di Preview hanya menampilkan thumbnail/frame pertama**; audio/video diputar hanya saat Live.
 - **Latar** — warna, gradasi, gambar, video; latar global; override per item; VJ background Live. **Video latar dan VJ loop secara default.**
@@ -104,7 +104,7 @@ Pilih **Jadwal → Impor jadwal EasyWorship (.ews)…**, pilih berkas, lalu setu
 | F7 | Tampilkan / sembunyikan output audiens |
 | F8 | Tampilkan / sembunyikan monitor panggung |
 | Ctrl+B | Blackout on/off |
-| Ctrl+C | Clear text on/off |
+| Ctrl+Shift+C | Clear text on/off (Ctrl+C tetap untuk menyalin teks) |
 | Ctrl+L | Logo on/off |
 | Esc | Tutup dialog aktif atau monitor panggung |
 

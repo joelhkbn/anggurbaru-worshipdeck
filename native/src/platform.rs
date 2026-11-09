@@ -3,9 +3,10 @@ use worship_core::error::{AppError, AppResult};
 use worship_core::models::MonitorInfo;
 
 use windows::core::{BOOL, PCWSTR};
-use windows::Win32::Foundation::{LPARAM, RECT};
+use windows::Win32::Foundation::{LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW,
+    EnumDisplayMonitors, GetMonitorInfoW, MonitorFromPoint, HDC, HMONITOR, MONITORINFOEXW,
+    MONITOR_DEFAULTTOPRIMARY,
 };
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
@@ -81,6 +82,34 @@ pub fn list_monitors() -> AppResult<Vec<MonitorInfo>> {
         ));
     }
     Ok(monitors)
+}
+
+/// Work area of the primary monitor (physical pixels) plus its DPI scale.
+///
+/// Used to keep the control window inside the usable desktop: on some
+/// machines the default cascade places a 1280x800 window partly behind the
+/// taskbar, which hides the status bar.
+pub fn primary_work_area() -> Option<(i32, i32, u32, u32, f64)> {
+    let handle = unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) };
+    if handle.0.is_null() {
+        return None;
+    }
+    let mut info = MONITORINFOEXW::default();
+    info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+    if !unsafe { GetMonitorInfoW(handle, &mut info.monitorInfo) }.as_bool() {
+        return None;
+    }
+    let mut dpi_x = 96u32;
+    let mut dpi_y = 96u32;
+    let _ = unsafe { GetDpiForMonitor(handle, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) };
+    let work = info.monitorInfo.rcWork;
+    Some((
+        work.left,
+        work.top,
+        (work.right - work.left).max(0) as u32,
+        (work.bottom - work.top).max(0) as u32,
+        (dpi_x as f64 / 96.0).max(0.5),
+    ))
 }
 
 /// Raises a fullscreen output window above the Windows taskbar. The viewport

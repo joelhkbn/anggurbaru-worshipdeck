@@ -61,6 +61,18 @@ fn output_builder(
     builder
 }
 
+/// Pixels-per-point used to express output viewport geometry in points.
+///
+/// A viewport that lands on another monitor must use *that* monitor's DPI
+/// scale, multiplied by the UI zoom. Using the control window's value leaves
+/// the output window at 80% of a 125% monitor, which clips the projected text.
+fn viewport_scale(ctx: &egui::Context, monitor: Option<&MonitorInfo>) -> f32 {
+    match monitor {
+        Some(monitor) => (monitor.scale_factor as f32 * ctx.zoom_factor()).max(0.5),
+        None => ctx.pixels_per_point().max(0.5),
+    }
+}
+
 fn aspect_rect(rect: egui::Rect, aspect: &str) -> egui::Rect {
     let ratio = match aspect {
         "16:9" => Some(16.0 / 9.0),
@@ -86,7 +98,7 @@ fn show_audience(app: &mut NativeApp, ctx: &egui::Context) {
     let monitor = app
         .monitor_for_key(app.audience_monitor.as_deref())
         .cloned();
-    let pixels_per_point = ctx.pixels_per_point();
+    let pixels_per_point = viewport_scale(ctx, monitor.as_ref());
     let audience_fullscreen = app.audience_fullscreen;
     let builder = output_builder(
         "Audience — Anggur Baru Worship Deck",
@@ -177,7 +189,7 @@ fn show_stage(app: &mut NativeApp, ctx: &egui::Context) {
     let live_video = app.live_video.handle.clone();
     let live_bg = app.live_background_video.handle.clone();
     let monitor = app.monitor_for_key(app.stage_monitor.as_deref()).cloned();
-    let pixels_per_point = ctx.pixels_per_point();
+    let pixels_per_point = viewport_scale(ctx, monitor.as_ref());
     let stage_fullscreen = app.stage_fullscreen;
     let builder = output_builder(
         "Panggung — Anggur Baru Worship Deck",
@@ -539,6 +551,37 @@ mod tests {
         let four_three = aspect_rect(tall, "4:3");
         assert!((four_three.width() / four_three.height() - 4.0 / 3.0).abs() < 0.001);
         assert_eq!(aspect_rect(wide, "auto"), wide);
+    }
+
+    #[test]
+    fn output_scale_follows_the_target_monitor_dpi() {
+        let monitor = MonitorInfo {
+            key: "display1".into(),
+            name: "DISPLAY1 (1920x1200)".into(),
+            width: 1920,
+            height: 1200,
+            x: -1920,
+            y: 0,
+            scale_factor: 1.25,
+            is_primary: false,
+        };
+        let ctx = egui::Context::default();
+        // The control window may live on a 100% monitor; the output window must
+        // still be expressed in the target monitor's points.
+        let scale = viewport_scale(&ctx, Some(&monitor));
+        assert!((scale - 1.25).abs() < 0.001, "unzoomed scale {scale}");
+
+        ctx.set_zoom_factor(1.5);
+        // The zoom factor only becomes active at the start of the next pass.
+        let mut pass = ctx.run_pass(Default::default(), |_| {});
+        pass.textures_delta.clear();
+        let scale = viewport_scale(&ctx, Some(&monitor));
+        assert!((scale - 1.875).abs() < 0.001, "zoomed scale {scale}");
+
+        let builder = output_builder("Output", Some(&monitor), scale, true, "audience");
+        let size = builder.inner_size.expect("fullscreen size");
+        assert!((size.x * scale - 1920.0).abs() < 0.01);
+        assert!((size.y * scale - 1200.0).abs() < 0.01);
     }
 
     #[test]

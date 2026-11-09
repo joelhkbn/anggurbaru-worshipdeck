@@ -1022,7 +1022,7 @@ fn shortcuts_dialog(app: &mut NativeApp, ctx: &egui::Context) -> bool {
         ("F6", "Hentikan Live"),
         ("Ctrl+S", "Simpan jadwal"),
         ("Ctrl+B", "Blackout on/off"),
-        ("Ctrl+C", "Clear text on/off"),
+        ("Ctrl+Shift+C", "Clear text on/off"),
         ("Ctrl+L", "Logo on/off"),
         ("F7", "Tampilkan/sembunyikan output audiens"),
         ("F8", "Tampilkan/sembunyikan monitor panggung"),

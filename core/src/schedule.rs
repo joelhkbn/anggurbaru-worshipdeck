@@ -1322,9 +1322,10 @@ pub fn build_presented(
                     fit: snapshot.fit.clone(),
                     sha256: snapshot.sha256.clone(),
                     volume: snapshot.volume.clamp(0.0, 1.0),
-                    // Foreground schedule videos play once. Only background/VJ
-                    // videos are allowed to loop by default.
-                    loop_playback: snapshot.kind != "video" && snapshot.loop_playback,
+                    // Foreground media always plays once. Looping belongs to
+                    // background/VJ video and to the separate "Audio latar"
+                    // track (`audio_loop`), never to a schedule item.
+                    loop_playback: false,
                 }),
                 background: Some(background),
                 audio: item_audio,
@@ -1619,52 +1620,59 @@ mod tests {
     }
 
     #[test]
-    fn foreground_video_items_never_loop() {
+    fn foreground_media_items_never_loop() {
         let env = env();
-        let path = env._dir.path().join("clip.mp4");
-        std::fs::write(&path, [0u8; 1]).unwrap();
-        let item = ScheduleItem {
-            id: "item".into(),
-            schedule_id: "schedule".into(),
-            position: 0,
-            item_type: "media".into(),
-            resource_id: None,
-            snapshot: ItemSnapshot::Media(crate::models::MediaItemSnapshot {
-                asset_id: None,
-                name: "clip.mp4".into(),
-                kind: "video".into(),
-                path: path.display().to_string(),
-                managed: false,
-                mime: Some("video/mp4".into()),
-                duration_ms: Some(1_000),
-                width: Some(16),
-                height: Some(9),
-                sha256: None,
-                fit: "cover".into(),
-                loop_playback: true,
-                volume: 1.0,
-            }),
-            background_id: None,
-            background_snapshot: None,
-            background_is_auto: true,
-            notes: None,
-            audio: None,
-            audio_volume: 1.0,
-            audio_muted: false,
-            audio_loop: true,
-            resource_status: "available".into(),
-            missing_paths: Vec::new(),
-            load_warning: None,
-            created_at: String::new(),
-        };
-        let presented = build_presented(
-            &env.paths,
-            &item,
-            &AppSettings::default(),
-            &crate::models::ResolvedBackground::default(),
-        )
-        .unwrap();
-        assert!(!presented.media.unwrap().loop_playback);
+        for kind in ["video", "audio"] {
+            let path = env._dir.path().join(format!("clip.{kind}"));
+            std::fs::write(&path, [0u8; 1]).unwrap();
+            let item = ScheduleItem {
+                id: "item".into(),
+                schedule_id: "schedule".into(),
+                position: 0,
+                item_type: "media".into(),
+                resource_id: None,
+                snapshot: ItemSnapshot::Media(crate::models::MediaItemSnapshot {
+                    asset_id: None,
+                    name: format!("clip.{kind}"),
+                    kind: kind.into(),
+                    path: path.display().to_string(),
+                    managed: false,
+                    mime: None,
+                    duration_ms: Some(1_000),
+                    width: Some(16),
+                    height: Some(9),
+                    sha256: None,
+                    fit: "cover".into(),
+                    // A stale snapshot may carry a loop flag from older data;
+                    // presentation must still play foreground media once.
+                    loop_playback: true,
+                    volume: 1.0,
+                }),
+                background_id: None,
+                background_snapshot: None,
+                background_is_auto: true,
+                notes: None,
+                audio: None,
+                audio_volume: 1.0,
+                audio_muted: false,
+                audio_loop: true,
+                resource_status: "available".into(),
+                missing_paths: Vec::new(),
+                load_warning: None,
+                created_at: String::new(),
+            };
+            let presented = build_presented(
+                &env.paths,
+                &item,
+                &AppSettings::default(),
+                &crate::models::ResolvedBackground::default(),
+            )
+            .unwrap();
+            assert!(
+                !presented.media.unwrap().loop_playback,
+                "foreground {kind} must play once"
+            );
+        }
     }
 
     #[test]

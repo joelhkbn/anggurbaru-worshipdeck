@@ -506,6 +506,9 @@ pub struct NativeApp {
     pub selected_item_id: Option<String>,
     pub schedule_selection: Vec<String>,
     pub schedule_anchor: Option<String>,
+    /// Schedule row that should be scrolled into view on the next frame
+    /// (set after adding/duplicating an item so the operator sees it).
+    pub schedule_scroll_to: Option<String>,
     pub last_resource_double_click: Option<(String, Instant)>,
     pub control: Option<ControlSnapshot>,
     pub live_notes: Option<String>,
@@ -532,11 +535,19 @@ pub struct NativeApp {
     pub scripture_matches: Vec<ScriptureSearchMatch>,
     pub scripture_match_index: usize,
     pub scripture_selected: Vec<i64>,
+    /// Anchor for Shift-click range selection; the plain-clicked verse.
+    pub scripture_select_anchor: Option<i64>,
+    /// True when the current selection comes from a manual click, so a
+    /// multi-verse selection is presented as one combined slide.
+    pub scripture_manual_selection: bool,
     pub scripture_search_due: Option<Instant>,
     pub scripture_search_rx: Option<Receiver<Result<ScriptureSearch, String>>>,
     pub scripture_search_active: Option<(String, String)>,
     pub scripture_search_pending: Option<(String, String)>,
     pub scripture_scroll_to: Option<i64>,
+    /// Request to scroll the chapter body back to its first row (used when the
+    /// inline comparison is toggled so the comparison stays in view).
+    pub scripture_scroll_top: bool,
     pub scripture_notice: Option<String>,
     pub scripture_compare: bool,
     pub scripture_compare_id: Option<String>,
@@ -665,6 +676,7 @@ impl NativeApp {
             selected_item_id: None,
             schedule_selection: Vec::new(),
             schedule_anchor: None,
+            schedule_scroll_to: None,
             last_resource_double_click: None,
             control: None,
             live_notes: None,
@@ -690,11 +702,14 @@ impl NativeApp {
             scripture_matches: Vec::new(),
             scripture_match_index: 0,
             scripture_selected: Vec::new(),
+            scripture_select_anchor: None,
+            scripture_manual_selection: false,
             scripture_search_due: None,
             scripture_search_rx: None,
             scripture_search_active: None,
             scripture_search_pending: None,
             scripture_scroll_to: None,
+            scripture_scroll_top: false,
             scripture_notice: None,
             scripture_compare: false,
             scripture_compare_id: None,
@@ -1066,12 +1081,29 @@ impl NativeApp {
             Ok(result) => {
                 self.schedule = Some(result.schedule);
                 self.selected_item_id = Some(result.item_id.clone());
+                self.schedule_scroll_to = Some(result.item_id.clone());
                 self.refresh_snapshot();
                 self.preview_item(&result.item_id);
                 self.dirty_schedules = true;
                 self.toast("Lagu ditambahkan ke jadwal.", ToastKind::Success);
             }
             Err(error) => self.error(error),
+        }
+    }
+
+    /// Split mode used when staging the current Bible selection.
+    ///
+    /// A manual multi-verse selection is always shown as one combined slide
+    /// (`Kejadian 18:1-2` with both verses on it). Search results and whole
+    /// chapters keep following the operator's split settings.
+    fn scripture_split_request(&self) -> (&'static str, u32) {
+        let count = self.scripture_selected.len();
+        if self.scripture_manual_selection && count > 1 {
+            ("multiple", count.min(10) as u32)
+        } else if self.scripture_split {
+            ("multiple", self.scripture_verses_per_slide.clamp(1, 10))
+        } else {
+            ("one_per_slide", 1)
         }
     }
 
@@ -1084,16 +1116,12 @@ impl NativeApp {
         let Some(service) = self.service() else {
             return;
         };
-        let split_mode = if self.scripture_split {
-            "multiple"
-        } else {
-            "one_per_slide"
-        };
+        let scene = self.scripture_split_request();
         match service.preview_scripture(
             &version_id,
             &result.reference,
-            split_mode,
-            self.scripture_verses_per_slide,
+            scene.0,
+            scene.1,
             self.scripture_show_reference,
         ) {
             Ok(()) => {
@@ -1122,23 +1150,20 @@ impl NativeApp {
             return;
         };
         let after = self.selected_item_id.clone();
-        let split_mode = if self.scripture_split {
-            "multiple"
-        } else {
-            "one_per_slide"
-        };
+        let scene = self.scripture_split_request();
         match service.add_scripture_item(
             &schedule_id,
             &version_id,
             &result.reference,
-            split_mode,
-            self.scripture_verses_per_slide,
+            scene.0,
+            scene.1,
             self.scripture_show_reference,
             after.as_deref(),
         ) {
             Ok(result) => {
                 self.schedule = Some(result.schedule);
                 self.selected_item_id = Some(result.item_id.clone());
+                self.schedule_scroll_to = Some(result.item_id.clone());
                 self.refresh_snapshot();
                 self.preview_item(&result.item_id);
                 self.dirty_schedules = true;
@@ -1162,6 +1187,7 @@ impl NativeApp {
             Ok(result) => {
                 self.schedule = Some(result.schedule);
                 self.selected_item_id = Some(result.item_id.clone());
+                self.schedule_scroll_to = Some(result.item_id.clone());
                 self.refresh_snapshot();
                 self.preview_item(&result.item_id);
                 self.dirty_schedules = true;
@@ -1189,6 +1215,7 @@ impl NativeApp {
             Ok(result) => {
                 self.schedule = Some(result.schedule);
                 self.selected_item_id = Some(result.item_id.clone());
+                self.schedule_scroll_to = Some(result.item_id.clone());
                 self.refresh_snapshot();
                 self.preview_item(&result.item_id);
                 self.dirty_schedules = true;
@@ -1222,6 +1249,8 @@ impl NativeApp {
 
     fn clear_scripture_actions(&mut self) {
         self.scripture_selected.clear();
+        self.scripture_select_anchor = None;
+        self.scripture_manual_selection = false;
         self.scripture_result = None;
         self.scripture_compare_result = None;
         self.scripture_compare_note = None;
@@ -1329,7 +1358,7 @@ impl NativeApp {
             self.scripture_notice = Some(format!("Tidak ditemukan: “{input}”"));
             return;
         };
-        let selected = if !view.focus_verses.is_empty() {
+        let mut selected = if !view.focus_verses.is_empty() {
             view.focus_verses.clone()
         } else if let Some(result) = search.result.as_ref() {
             result
@@ -1341,13 +1370,29 @@ impl NativeApp {
         } else {
             Vec::new()
         };
+        // A chapter-only reference ("Kejadian 18") resolves to every verse in
+        // the chapter. Preselect just the first verse so Pratinjau does not
+        // silently stage a whole chapter; "Seluruh pasal" remains available.
+        let chapter_only =
+            !input.contains(':') && view.verses.len() > 1 && selected.len() == view.verses.len();
+        if chapter_only {
+            selected = vec![view.verses[0].verse];
+        }
         self.scripture_notice = if selected.is_empty() {
             warnings.first().cloned()
         } else {
             None
         };
         self.scripture_selected = selected;
-        self.scripture_result = search.result;
+        self.scripture_select_anchor = self.scripture_selected.first().copied();
+        self.scripture_manual_selection = false;
+        // A narrowed chapter-only reference must also narrow the staged result;
+        // Pratinjau/+ Jadwal read `scripture_result.reference`, not the selection.
+        self.scripture_result = if chapter_only {
+            Some(view.result_for(&self.scripture_selected))
+        } else {
+            search.result
+        };
         self.scripture_scroll_to = self.scripture_selected.first().copied();
         self.scripture_chapter = Some(view);
         self.refresh_scripture_compare();
@@ -1387,6 +1432,8 @@ impl NativeApp {
                 };
                 self.scripture_notice = None;
                 self.scripture_selected = selected;
+                self.scripture_select_anchor = self.scripture_selected.first().copied();
+                self.scripture_manual_selection = false;
                 self.scripture_result = if self.scripture_selected.is_empty() {
                     None
                 } else {
@@ -1431,14 +1478,118 @@ impl NativeApp {
         );
     }
 
-    pub fn select_scripture_verse(&mut self, verse: i64) {
+    /// Handle a click on a verse row.
+    ///
+    /// * plain click: replaces the selection, but clicking the verse directly
+    ///   before/after a contiguous selection extends that selection, so two
+    ///   consecutive clicks produce `Kejadian 18:1-2`.
+    /// * `extend` (Shift): selects the whole range from the anchor.
+    /// * `toggle` (Ctrl): adds/removes one verse without clearing the rest.
+    pub fn scripture_click_verse(&mut self, verse: i64, extend: bool, toggle: bool) {
         let Some(view) = self.scripture_chapter.clone() else {
             return;
         };
         self.scripture_notice = None;
-        self.scripture_selected = vec![verse];
-        self.scripture_result = Some(view.result_for(&[verse]));
+        let available: Vec<i64> = view.verses.iter().map(|item| item.verse).collect();
+        let mut selected: Vec<i64> = self
+            .scripture_selected
+            .iter()
+            .copied()
+            .filter(|item| available.contains(item))
+            .collect();
+        selected.sort_unstable();
+        selected.dedup();
+
+        if toggle {
+            if let Some(position) = selected.iter().position(|item| *item == verse) {
+                if selected.len() > 1 {
+                    selected.remove(position);
+                }
+            } else {
+                selected.push(verse);
+            }
+            self.scripture_select_anchor = Some(verse);
+        } else if extend {
+            let anchor = self
+                .scripture_select_anchor
+                .filter(|item| available.contains(item))
+                .unwrap_or(verse);
+            let (low, high) = if anchor <= verse {
+                (anchor, verse)
+            } else {
+                (verse, anchor)
+            };
+            selected = available
+                .iter()
+                .copied()
+                .filter(|item| *item >= low && *item <= high)
+                .collect();
+        } else if self.scripture_manual_selection && selected.contains(&verse) {
+            // Clicking a verse that is already part of a manual selection keeps
+            // the whole selection: it is the first click of a possible
+            // double-click, and collapsing here would make "double-click to
+            // preview" lose the other verses. Automatic selections (chapter or
+            // search results) still narrow down on the first click.
+        } else {
+            let contiguous = selected.windows(2).all(|pair| pair[1] == pair[0] + 1);
+            let adjacent = if selected.is_empty() {
+                false
+            } else if contiguous {
+                verse == selected[0] - 1 || verse == selected[selected.len() - 1] + 1
+            } else {
+                false
+            };
+            if adjacent {
+                selected.push(verse);
+            } else {
+                selected = vec![verse];
+                self.scripture_select_anchor = Some(verse);
+            }
+        }
+
+        selected.sort_unstable();
+        selected.dedup();
+        if selected.is_empty() {
+            selected.push(verse);
+        }
+        self.scripture_selected = selected;
+        self.scripture_manual_selection = true;
+        self.scripture_result = Some(view.result_for(&self.scripture_selected));
         self.refresh_scripture_compare();
+    }
+
+    /// Double-click a verse: reuse an existing multi-verse selection when the
+    /// verse is already part of it, otherwise select just that verse.
+    pub fn activate_scripture_verse(&mut self, verse: i64) {
+        if !self.scripture_selected.contains(&verse) {
+            self.scripture_click_verse(verse, false, false);
+        }
+    }
+
+    /// Select every verse of the chapter on screen. This is the explicit way to
+    /// stage a whole chapter; it keeps the operator's split setting instead of
+    /// forcing a combined slide.
+    pub fn select_scripture_chapter_all(&mut self) {
+        let Some(view) = self.scripture_chapter.clone() else {
+            return;
+        };
+        if view.verses.is_empty() {
+            return;
+        }
+        self.scripture_notice = None;
+        self.scripture_selected = view.verses.iter().map(|verse| verse.verse).collect();
+        self.scripture_select_anchor = self.scripture_selected.first().copied();
+        self.scripture_manual_selection = false;
+        self.scripture_result = Some(view.result_for(&self.scripture_selected));
+        self.scripture_scroll_top = true;
+        self.refresh_scripture_compare();
+    }
+
+    /// True when the on-screen chapter has more verses than the selection.
+    pub fn scripture_chapter_has_unselected(&self) -> bool {
+        self.scripture_chapter
+            .as_ref()
+            .is_some_and(|view| view.verses.len() > self.scripture_selected.len())
     }
 
     pub fn refresh_scripture_compare(&mut self) {
@@ -1677,8 +1828,9 @@ impl NativeApp {
         }
     }
 
-    pub fn process_actions(&mut self) {
+    pub fn process_actions(&mut self) -> bool {
         let actions = std::mem::take(&mut self.pending_actions);
+        let had_actions = !actions.is_empty();
         for action in actions {
             match action {
                 AppAction::SaveSchedule => {
@@ -1778,6 +1930,7 @@ impl NativeApp {
                             Ok(result) => {
                                 self.schedule = Some(result.schedule);
                                 self.selected_item_id = Some(result.item_id.clone());
+                                self.schedule_scroll_to = Some(result.item_id.clone());
                                 self.dirty_schedules = true;
                                 self.preview_item(&result.item_id);
                                 self.toast("Item diduplikasi.", ToastKind::Success);
@@ -2457,6 +2610,7 @@ impl NativeApp {
                 }
             }
         }
+        had_actions
     }
 
     fn import_media(&mut self) {
@@ -2810,6 +2964,16 @@ impl NativeApp {
         if needs_snapshot {
             self.refresh_snapshot();
         }
+        // Audio-only playback produces no frames, so no other code path would
+        // schedule a repaint and the Live transport clock would stay frozen
+        // until the next mouse or keyboard event.
+        let ticking = [self.live_media.as_ref(), self.live_audio.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|player| matches!(player.status, PlayerStatus::Loading | PlayerStatus::Playing));
+        if ticking {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
     }
 
     fn update_transition_state(&mut self) {
@@ -3036,7 +3200,9 @@ impl eframe::App for NativeApp {
         if matches!(self.dialog, Dialog::None) && !ctx.egui_wants_keyboard_input() {
             self.handle_shortcuts(&ctx);
         }
-        self.process_actions();
+        if self.process_actions() {
+            ctx.request_repaint();
+        }
         if self.theme_dirty {
             theme::apply(&ctx, &self.theme);
             self.theme_dirty = false;
@@ -3086,7 +3252,9 @@ impl NativeApp {
                     OutputMode::Black
                 }));
             }
-            if has_live && input.consume_key(Modifiers::CTRL, Key::C) {
+            if has_live && input.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::C) {
+                // Ctrl+C belongs to the system clipboard so selected verse text
+                // can be copied; Clear uses Ctrl+Shift+C instead.
                 requested.push(AppAction::SetMode(if mode == OutputMode::ClearText {
                     OutputMode::Normal
                 } else {

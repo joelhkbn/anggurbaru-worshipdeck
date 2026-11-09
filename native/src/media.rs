@@ -56,6 +56,21 @@ fn media_time(units_100ns: i64) -> Duration {
     Duration::from_nanos(units_100ns.max(0) as u64 * 100)
 }
 
+/// Rewinds a source reader to the start of the file.
+///
+/// `IMFSourceReader::SetCurrentPosition` requires the time as a `VT_I8`
+/// PROPVARIANT (or `VT_EMPTY`). `PROPVARIANT::from(0u64)` produces `VT_UI8`,
+/// which the reader rejects with `E_INVALIDARG`; the ignored error used to
+/// leave the reader parked at end-of-stream, so replay and looping never
+/// worked: a looping clip spun on EOS at 100% CPU and "play after stop"
+/// ended instantly.
+fn rewind_reader(reader: &IMFSourceReader) -> windows::core::Result<()> {
+    unsafe {
+        let _ = reader.Flush(MF_SOURCE_READER_ALL_STREAMS.0 as u32);
+        reader.SetCurrentPosition(&GUID::from_u128(0), &PROPVARIANT::from(0i64))
+    }
+}
+
 struct SharedFrame {
     slot: Mutex<Option<Arc<MediaFrame>>>,
     seq: AtomicU64,
@@ -725,22 +740,14 @@ impl Decoder {
                 match command_rx.try_recv() {
                     Ok(Command::Play) => {
                         if self.pending_end {
-                            self.pending_end = false;
-                            self.start_wall = None;
-                            self.last_media_us = 0;
-                            if let Some(audio) = &self.audio_output {
-                                audio.clear();
+                            if let Err(error) = self.rewind() {
+                                self.playing = false;
+                                if let Some(audio) = &self.audio_output {
+                                    audio.set_playing(false);
+                                }
+                                let _ = event_tx.send(MediaEvent::Error(error));
+                                continue;
                             }
-                            if let Some(convert) = &mut self.audio_convert {
-                                convert.reset();
-                            }
-                            let _ = unsafe {
-                                let _ = self.reader.Flush(MF_SOURCE_READER_ALL_STREAMS.0 as u32);
-                                self.reader.SetCurrentPosition(
-                                    &GUID::from_u128(0),
-                                    &PROPVARIANT::from(0u64),
-                                )
-                            };
                         }
                         self.playing = true;
                         if self.start_wall.is_some() {
@@ -766,19 +773,15 @@ impl Decoder {
                         self.playing = false;
                         if let Some(audio) = &self.audio_output {
                             audio.set_playing(false);
-                            audio.clear();
                         }
-                        let _ = unsafe {
-                            self.reader
-                                .SetCurrentPosition(&GUID::from_u128(0), &PROPVARIANT::from(0u64))
-                        };
-                        self.start_wall = None;
-                        self.last_media_us = 0;
-                        self.pending_end = false;
-                        if let Some(convert) = &mut self.audio_convert {
-                            convert.reset();
+                        match self.rewind() {
+                            Ok(()) => {
+                                let _ = event_tx.send(MediaEvent::Position(0));
+                            }
+                            Err(error) => {
+                                let _ = event_tx.send(MediaEvent::Error(error));
+                            }
                         }
-                        let _ = event_tx.send(MediaEvent::Position(0));
                     }
                     Ok(Command::Volume(volume)) => {
                         self.volume = volume;
@@ -903,7 +906,8 @@ impl Decoder {
         Ok(())
     }
 
-    fn restart_loop(&mut self, event_tx: &Sender<MediaEvent>) -> Result<bool, String> {
+    /// Clears decoded audio and rewinds the source reader to the start.
+    fn rewind(&mut self) -> Result<(), String> {
         if let Some(audio) = &self.audio_output {
             audio.clear();
         }
@@ -913,12 +917,12 @@ impl Decoder {
         self.start_wall = None;
         self.last_media_us = 0;
         self.pending_end = false;
-        unsafe {
-            let _ = self.reader.Flush(MF_SOURCE_READER_ALL_STREAMS.0 as u32);
-            let _ = self
-                .reader
-                .SetCurrentPosition(&GUID::from_u128(0), &PROPVARIANT::from(0u64));
-        }
+        rewind_reader(&self.reader)
+            .map_err(|error| format!("Media tidak dapat diputar dari awal: {error}"))
+    }
+
+    fn restart_loop(&mut self, event_tx: &Sender<MediaEvent>) -> Result<bool, String> {
+        self.rewind()?;
         let _ = event_tx.send(MediaEvent::Position(0));
         Ok(true)
     }
@@ -1148,6 +1152,17 @@ pub fn save_frame_png(frame: &MediaFrame, path: &str) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    fn fixture(name: &str) -> String {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("fixtures")
+            .join("media")
+            .join(name)
+            .to_str()
+            .unwrap()
+            .to_string()
+    }
+
     #[test]
     fn media_time_converts_100ns_units() {
         assert_eq!(media_time(0), Duration::ZERO);
@@ -1155,6 +1170,116 @@ mod tests {
         assert_eq!(media_time(333_333), Duration::from_nanos(33_333_300));
         assert_eq!(media_time(10_000_000), Duration::from_secs(1));
         assert_eq!(media_time(-10_000), Duration::ZERO);
+    }
+
+    #[test]
+    fn seek_time_uses_the_variant_media_foundation_accepts() {
+        use windows::Win32::System::Variant::VT_I8;
+        // IMFSourceReader::SetCurrentPosition accepts VT_I8 (100-ns units) or
+        // VT_EMPTY only. VT_UI8 is rejected with E_INVALIDARG, and ignoring
+        // that error left the reader at end-of-stream: replay after stop and
+        // looping both failed, and a looping clip spun on EOS at 100% CPU.
+        let value = PROPVARIANT::from(0i64);
+        unsafe {
+            let inner = &*value.Anonymous.Anonymous;
+            assert_eq!(inner.vt, VT_I8);
+            assert_eq!(inner.Anonymous.hVal, 0);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires Windows Media Foundation and a real fixture"]
+    fn audio_only_media_advances_past_zero() {
+        let fixture = fixture("worship-test-audio.mp3");
+        let mut player = MediaPlayer::start(&fixture, true, true, 0.0, false);
+        let started = Instant::now();
+        let mut max_position = 0i64;
+        while started.elapsed() < Duration::from_secs(3) {
+            for event in player.poll() {
+                if let MediaEvent::Position(position) = event {
+                    max_position = max_position.max(position);
+                }
+            }
+            if matches!(
+                player.status,
+                PlayerStatus::Ended | PlayerStatus::Error(_) | PlayerStatus::Stopped
+            ) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        let status = format!("{:?}", player.status);
+        player.close();
+        assert!(
+            max_position > 300,
+            "audio position stayed at {max_position} ms (status {status})"
+        );
+    }
+
+    #[test]
+    #[ignore = "requires Windows Media Foundation, a real fixture, and an audio device"]
+    fn audio_only_media_plays_for_its_duration() {
+        let fixture = fixture("worship-test-audio.mp3");
+        let started = Instant::now();
+        let mut player = MediaPlayer::start(&fixture, true, true, 0.0, false);
+        let mut ended_at = None;
+        while started.elapsed() < Duration::from_secs(8) {
+            for _event in player.poll() {}
+            if player.status == PlayerStatus::Ended {
+                ended_at = Some(started.elapsed());
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        let duration = player.duration_ms.unwrap_or(0);
+        let status = format!("{:?}", player.status);
+        player.close();
+        let elapsed = ended_at.unwrap_or_else(|| panic!("clip never ended (status {status})"));
+        // The decoder must follow the audio device's clock; finishing a 3 s
+        // clip in under a second means the queue is not pacing playback.
+        assert!(
+            (2_000..=6_000).contains(&elapsed.as_millis()),
+            "ended after {elapsed:?} for a {duration} ms clip"
+        );
+    }
+
+    #[test]
+    #[ignore = "requires Windows Media Foundation and a real fixture"]
+    fn audio_only_media_replays_after_end() {
+        let fixture = fixture("worship-test-audio.mp3");
+        let mut player = MediaPlayer::start(&fixture, true, true, 0.0, false);
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while Instant::now() < deadline {
+            for _event in player.poll() {}
+            if player.status == PlayerStatus::Ended {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(player.status, PlayerStatus::Ended, "clip never ended");
+
+        let mut max_position = 0i64;
+        player.play();
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while Instant::now() < deadline {
+            for event in player.poll() {
+                if let MediaEvent::Position(position) = event {
+                    max_position = max_position.max(position);
+                }
+            }
+            if max_position > 300 || matches!(player.status, PlayerStatus::Error(_)) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        let status = format!("{:?}", player.status);
+        player.close();
+        // Replaying used to fail because the rewind seek was rejected: the
+        // reader stayed at end-of-stream and reported Ended immediately.
+        assert!(
+            max_position > 300,
+            "replay stayed at {max_position} ms (status {status})"
+        );
     }
 
     #[test]

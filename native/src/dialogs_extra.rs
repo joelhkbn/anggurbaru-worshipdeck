@@ -2,6 +2,7 @@ use crate::app::{
     AppAction, BackgroundForm, EasyWorshipBibleImportForm, EasyWorshipImportForm,
     EasyWorshipScheduleImportForm, ItemSettingsForm, LiveBrowserTab, NativeApp, ScheduleInfoForm,
 };
+use crate::hints::DisabledHint;
 use crate::platform;
 use crate::theme::{self, parse_color};
 use eframe::egui::{
@@ -58,6 +59,7 @@ pub fn schedule_info_dialog(
                         Button::new(RichText::new("Simpan").strong().color(Color32::BLACK))
                             .fill(p.accent),
                     )
+                    .disabled_hint("Judul jadwal tidak boleh kosong.")
                     .clicked()
                 {
                     app.request(AppAction::UpdateScheduleInfo(Box::new(ScheduleInfoForm {
@@ -256,6 +258,15 @@ pub fn item_settings_dialog(
                     );
                 }
             });
+            if form.audio_id.is_none() {
+                ui.label(
+                    RichText::new(
+                        "Belum ada audio latar untuk item ini. Impor/pilih audio lewat browser Media, lalu atur volume dan loop di sini.",
+                    )
+                    .small()
+                    .color(p.faint),
+                );
+            }
             ui.add_enabled_ui(form.audio_id.is_some(), |ui| {
                 egui::Grid::new("item-audio-grid")
                     .num_columns(2)
@@ -441,6 +452,11 @@ pub fn background_editor_dialog(
                     Button::new(RichText::new("Simpan").strong().color(Color32::BLACK))
                         .fill(p.accent),
                 )
+                .disabled_hint(if form.name.trim().is_empty() {
+                    "Nama latar tidak boleh kosong."
+                } else {
+                    "Latar gambar/video butuh aset. Pilih file latar dulu."
+                })
                 .clicked()
             {
                 app.request(AppAction::SaveBackground(
@@ -767,6 +783,7 @@ pub fn alerts_window(app: &mut NativeApp, ctx: &egui::Context) -> bool {
                                 )
                                 .fill(p.accent),
                             )
+                            .disabled_hint("Tulis teks alert dulu.")
                             .clicked()
                         {
                             app.trigger_alert_now(false);
@@ -776,6 +793,7 @@ pub fn alerts_window(app: &mut NativeApp, ctx: &egui::Context) -> bool {
                                 !app.alert_text.trim().is_empty(),
                                 Button::new("Simpan & tampilkan"),
                             )
+                            .disabled_hint("Tulis teks alert dulu.")
                             .clicked()
                         {
                             app.trigger_alert_now(true);
@@ -875,6 +893,7 @@ pub fn import_bible_dialog(
                         Button::new(RichText::new("Impor").strong().color(Color32::BLACK))
                             .fill(p.accent),
                     )
+                    .disabled_hint("Konfirmasi lisensi/kepemilikan file dulu.")
                     .clicked()
                 {
                     app.request(AppAction::ImportBible(path.to_string()));
@@ -949,6 +968,7 @@ pub fn easyworship_import_dialog(
             ui.horizontal(|ui| {
                 if ui
                     .add_enabled(!form.path.trim().is_empty(), Button::new("Muat pratinjau"))
+                    .disabled_hint("Pilih file sumber dulu.")
                     .clicked()
                 {
                     let path = form.path.trim().to_string();
@@ -1058,6 +1078,9 @@ pub fn easyworship_import_dialog(
                         Button::new(RichText::new(label).strong().color(Color32::BLACK))
                             .fill(p.accent),
                     )
+                    .disabled_hint(
+                        "Muat pratinjau dan centang konfirmasi hak penggunaan dulu.",
+                    )
                     .clicked()
                 {
                     if let Some(preview) = form.preview.as_ref() {
@@ -1134,6 +1157,7 @@ pub fn easyworship_schedule_import_dialog(
             ui.horizontal(|ui| {
                 if ui
                     .add_enabled(!form.path.trim().is_empty(), Button::new("Muat pratinjau"))
+                    .disabled_hint("Pilih file sumber dulu.")
                     .clicked()
                 {
                     let path = form.path.trim().to_string();
@@ -1237,6 +1261,9 @@ pub fn easyworship_schedule_import_dialog(
                         Button::new(RichText::new(label).strong().color(Color32::BLACK))
                             .fill(p.accent),
                     )
+                    .disabled_hint(
+                        "Muat pratinjau dan centang konfirmasi hak penggunaan dulu.",
+                    )
                     .clicked()
                 {
                     app.request(AppAction::ImportEasyWorshipSchedule {
@@ -1328,6 +1355,7 @@ pub fn easyworship_bible_import_dialog(
             ui.horizontal(|ui| {
                 if ui
                     .add_enabled(!form.path.trim().is_empty(), Button::new("Muat pratinjau"))
+                    .disabled_hint("Pilih file sumber dulu.")
                     .clicked()
                 {
                     let path = form.path.trim().to_string();
@@ -1416,6 +1444,9 @@ pub fn easyworship_bible_import_dialog(
                         ready,
                         Button::new(RichText::new("Impor").strong().color(Color32::BLACK))
                             .fill(p.accent),
+                    )
+                    .disabled_hint(
+                        "Muat pratinjau, isi nama/bahasa/hak cipta/lisensi/sumber, lalu centang konfirmasi.",
                     )
                     .clicked()
                 {

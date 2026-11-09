@@ -4,6 +4,7 @@ mod app;
 mod assets;
 mod dialogs;
 mod dialogs_extra;
+mod hints;
 mod media;
 mod outputs;
 mod platform;
@@ -67,12 +68,29 @@ fn main() -> eframe::Result {
         }
     }
 
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("Anggur Baru Worship Deck")
+        .with_inner_size([1280.0, 800.0])
+        .with_min_inner_size([940.0, 580.0])
+        .with_icon(window_icon());
+    // Keep the control window inside the primary work area so the status bar is
+    // never hidden behind the taskbar, even when Windows cascades a new window.
+    if let Some((work_x, work_y, work_w, work_h, scale)) = platform::primary_work_area() {
+        let scale = scale as f32;
+        let work_w = work_w as f32 / scale;
+        let work_h = work_h as f32 / scale;
+        let inner_w = 1280.0_f32.min((work_w - 32.0).max(940.0));
+        let inner_h = 800.0_f32.min((work_h - 72.0).max(580.0));
+        // 40pt covers the title bar and resize border of the outer window.
+        let free_x = (work_w - inner_w - 16.0).max(0.0);
+        let free_y = (work_h - inner_h - 40.0).max(0.0);
+        viewport = viewport.with_inner_size([inner_w, inner_h]).with_position([
+            work_x as f32 / scale + 8.0 + free_x * 0.5,
+            work_y as f32 / scale + 4.0 + free_y * 0.35,
+        ]);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("Anggur Baru Worship Deck")
-            .with_inner_size([1280.0, 800.0])
-            .with_min_inner_size([940.0, 580.0])
-            .with_icon(window_icon()),
+        viewport,
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };

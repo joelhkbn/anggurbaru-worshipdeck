@@ -396,3 +396,46 @@ Open the `.abw` file from the app menu: File > Import .abw Project. The project 
     );
     println!("Sample project generated at {}", project_path.display());
 }
+
+#[test]
+fn sample_project_abw_imports_cleanly() {
+    let workspace = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let project_path = workspace
+        .join("sample-project")
+        .join("Anggur_Baru_Sample.abw");
+    if !project_path.exists() {
+        return;
+    }
+    let mut target = make_env();
+    let import = project::import_project(
+        &target.paths,
+        &mut target.conn,
+        &ProjectImportOptions {
+            source_path: project_path.display().to_string(),
+        },
+    )
+    .expect("sample project must import cleanly");
+    assert_eq!(import.item_count, 9);
+    assert!(
+        import.missing_assets.is_empty(),
+        "assets missing: {:?}",
+        import.missing_assets
+    );
+    let substantive_warnings: Vec<_> = import
+        .warnings
+        .iter()
+        .filter(|w| !w.starts_with("Catatan lisensi:"))
+        .collect();
+    assert!(
+        substantive_warnings.is_empty(),
+        "unexpected warnings: {:?}",
+        substantive_warnings
+    );
+    assert_eq!(import.warnings.len(), 2, "expected license notices");
+    let schedule = schedule::get_schedule(&target.conn, &target.paths, &import.schedule_id)
+        .expect("imported schedule must be readable");
+    assert_eq!(schedule.items.len(), 9);
+}

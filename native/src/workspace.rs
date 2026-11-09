@@ -3,6 +3,7 @@ use crate::app::{
     EasyWorshipScheduleImportForm, LiveBrowserTab, NativeApp, NewScheduleForm, ResourceTab,
     SettingsDraft,
 };
+use crate::hints::{DisabledHint, NEED_ITEM, NEED_LIVE, NEED_SCHEDULE};
 use crate::platform;
 use crate::render::{self, OutputPaint};
 use crate::theme;
@@ -107,6 +108,7 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
                     app.schedule.is_some(),
                     Button::new("Simpan jadwal (Ctrl+S)"),
                 )
+                .disabled_hint(NEED_SCHEDULE)
                 .clicked()
             {
                 app.request(AppAction::SaveSchedule);
@@ -185,6 +187,7 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
             let has_schedule = app.schedule.is_some();
             if ui
                 .add_enabled(has_schedule, Button::new("Info jadwal…"))
+                .disabled_hint(NEED_SCHEDULE)
                 .clicked()
             {
                 app.open_schedule_info();
@@ -192,6 +195,7 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
             }
             if ui
                 .add_enabled(has_schedule, Button::new("Hapus jadwal…"))
+                .disabled_hint(NEED_SCHEDULE)
                 .clicked()
             {
                 if let Some(schedule) = app.schedule.clone() {
@@ -202,6 +206,7 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
             ui.separator();
             if ui
                 .add_enabled(has_schedule, Button::new("Tambah lagu dari pustaka"))
+                .disabled_hint(NEED_SCHEDULE)
                 .clicked()
             {
                 app.resource_tab = ResourceTab::Songs;
@@ -209,6 +214,7 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
             }
             if ui
                 .add_enabled(has_schedule, Button::new("Tambah ayat"))
+                .disabled_hint(NEED_SCHEDULE)
                 .clicked()
             {
                 app.resource_tab = ResourceTab::Scriptures;
@@ -216,6 +222,7 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
             }
             if ui
                 .add_enabled(has_schedule, Button::new("Tambah media"))
+                .disabled_hint(NEED_SCHEDULE)
                 .clicked()
             {
                 app.live_browser_tab = LiveBrowserTab::Media;
@@ -223,6 +230,7 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
             }
             if ui
                 .add_enabled(has_schedule, Button::new("Tambah blank"))
+                .disabled_hint(NEED_SCHEDULE)
                 .clicked()
             {
                 app.request(AppAction::AddBlank);
@@ -230,6 +238,7 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
             }
             if ui
                 .add_enabled(has_schedule, Button::new("Tambah logo"))
+                .disabled_hint(NEED_SCHEDULE)
                 .clicked()
             {
                 app.request(AppAction::AddLogo);
@@ -239,6 +248,7 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
             let has_item = app.selected_item_id.is_some();
             if ui
                 .add_enabled(has_item, Button::new("Catatan, latar & audio item…"))
+                .disabled_hint(NEED_ITEM)
                 .clicked()
             {
                 app.open_item_settings();
@@ -246,6 +256,7 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
             }
             if ui
                 .add_enabled(has_item, Button::new("Reset latar item ke otomatis"))
+                .disabled_hint(NEED_ITEM)
                 .clicked()
             {
                 if let Some(id) = app.selected_item_id.clone() {
@@ -255,6 +266,7 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
             }
             if ui
                 .add_enabled(has_item, Button::new("Simpan item ke pustaka lagu"))
+                .disabled_hint(NEED_ITEM)
                 .clicked()
             {
                 if let Some(id) = app.selected_item_id.clone() {
@@ -265,6 +277,7 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
             ui.separator();
             if ui
                 .add_enabled(has_schedule, Button::new("Periksa jadwal…"))
+                .disabled_hint(NEED_SCHEDULE)
                 .clicked()
             {
                 app.request(AppAction::CheckSchedule);
@@ -273,6 +286,7 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
             ui.separator();
             if ui
                 .add_enabled(has_schedule, Button::new("Pilih semua item"))
+                .disabled_hint(NEED_SCHEDULE)
                 .clicked()
             {
                 let ids: Vec<String> = app
@@ -319,6 +333,7 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
             let has_song = app.selected_song_id.is_some();
             if ui
                 .add_enabled(has_song, Button::new("Edit lagu terpilih…"))
+                .disabled_hint("Pilih lagu dulu.")
                 .clicked()
             {
                 let id = app.selected_song_id.clone();
@@ -338,6 +353,7 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
                         "Tandai favorit"
                     }),
                 )
+                .disabled_hint("Pilih lagu dulu.")
                 .clicked()
             {
                 app.set_selected_song_favorite(!selected_favorite);
@@ -345,6 +361,7 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
             }
             if ui
                 .add_enabled(has_song, Button::new("Hapus lagu…"))
+                .disabled_hint("Pilih lagu dulu.")
                 .clicked()
             {
                 if let Some(id) = app.selected_song_id.clone() {
@@ -413,6 +430,7 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
             let can_go_live = app.control.as_ref().is_some_and(|c| c.can_go_live);
             if ui
                 .add_enabled(can_go_live, Button::new("Go Live"))
+                .disabled_hint("Belum ada item siap di Preview.")
                 .clicked()
             {
                 app.request(AppAction::GoLive);
@@ -420,6 +438,7 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
             }
             if ui
                 .add_enabled(has_live, Button::new("Hentikan Live"))
+                .disabled_hint(NEED_LIVE)
                 .clicked()
             {
                 app.request(AppAction::StopLive);
@@ -428,6 +447,7 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
             ui.separator();
             if ui
                 .add_enabled(has_live, Button::new("Slide berikutnya"))
+                .disabled_hint(NEED_LIVE)
                 .clicked()
             {
                 app.request(AppAction::NextSlide);
@@ -435,24 +455,34 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
             }
             if ui
                 .add_enabled(has_live, Button::new("Slide sebelumnya"))
+                .disabled_hint(NEED_LIVE)
                 .clicked()
             {
                 app.request(AppAction::PreviousSlide);
                 ui.close();
             }
             ui.separator();
-            if ui.add_enabled(has_live, Button::new("Black")).clicked() {
+            if ui
+                .add_enabled(has_live, Button::new("Black"))
+                .disabled_hint(NEED_LIVE)
+                .clicked()
+            {
                 app.request(AppAction::SetMode(OutputMode::Black));
                 ui.close();
             }
             if ui
                 .add_enabled(has_live, Button::new("Clear text"))
+                .disabled_hint(NEED_LIVE)
                 .clicked()
             {
                 app.request(AppAction::SetMode(OutputMode::ClearText));
                 ui.close();
             }
-            if ui.add_enabled(has_live, Button::new("Logo")).clicked() {
+            if ui
+                .add_enabled(has_live, Button::new("Logo"))
+                .disabled_hint(NEED_LIVE)
+                .clicked()
+            {
                 app.request(AppAction::SetMode(OutputMode::Logo));
                 ui.close();
             }
@@ -548,7 +578,7 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
     });
     ui.add_space(3.0);
     ui.horizontal(|ui| {
-        if toolbar_button(ui, "▦", "Jadwal baru", true).clicked() {
+        if toolbar_button(ui, "▦", "Jadwal baru", true, "").clicked() {
             app.dialog = Dialog::NewSchedule(NewScheduleForm {
                 title: default_schedule_title(),
                 service_date: default_service_date(),
@@ -556,11 +586,19 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
                 notes: String::new(),
             });
         }
-        if toolbar_button(ui, "▤", "Buka jadwal", true).clicked() {
+        if toolbar_button(ui, "▤", "Buka jadwal", true, "").clicked() {
             app.dirty_schedules = true;
             app.dialog = Dialog::Schedules;
         }
-        if toolbar_button(ui, "⤓", "Simpan jadwal (Ctrl+S)", app.schedule.is_some()).clicked() {
+        if toolbar_button(
+            ui,
+            "⤓",
+            "Simpan jadwal (Ctrl+S)",
+            app.schedule.is_some(),
+            NEED_SCHEDULE,
+        )
+        .clicked()
+        {
             app.request(AppAction::SaveSchedule);
         }
         ui.separator();
@@ -569,6 +607,7 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
             "♪",
             "Tambah lagu terpilih ke jadwal",
             app.schedule.is_some(),
+            NEED_SCHEDULE,
         )
         .clicked()
         {
@@ -582,12 +621,21 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
             "✝",
             "Buka Alkitab / tambah ayat",
             app.schedule.is_some(),
+            NEED_SCHEDULE,
         )
         .clicked()
         {
             app.resource_tab = ResourceTab::Scriptures;
         }
-        if toolbar_button(ui, "▶", "Buka browser Media", app.schedule.is_some()).clicked() {
+        if toolbar_button(
+            ui,
+            "▶",
+            "Buka browser Media",
+            app.schedule.is_some(),
+            NEED_SCHEDULE,
+        )
+        .clicked()
+        {
             app.live_browser_tab = LiveBrowserTab::Media;
         }
         if toolbar_button(
@@ -595,19 +643,20 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
             "✓",
             "Periksa konsistensi jadwal",
             app.schedule.is_some(),
+            NEED_SCHEDULE,
         )
         .clicked()
         {
             app.request(AppAction::CheckSchedule);
         }
-        if toolbar_button(ui, "!", "Pusat alert", true).clicked() {
+        if toolbar_button(ui, "!", "Pusat alert", true, "").clicked() {
             app.open_alert_center();
         }
-        if toolbar_button(ui, "▧", "Buka browser Latar", true).clicked() {
+        if toolbar_button(ui, "▧", "Buka browser Latar", true, "").clicked() {
             app.live_browser_tab = LiveBrowserTab::Backgrounds;
         }
         ui.separator();
-        if toolbar_button(ui, "⚙", "Pengaturan", true).clicked() {
+        if toolbar_button(ui, "⚙", "Pengaturan", true, "").clicked() {
             open_settings(app);
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -639,14 +688,22 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
                 }));
             }
             let can_go_live = app.control.as_ref().is_some_and(|c| c.can_go_live);
+            // A disabled button must not keep the accent fill, or it still looks
+            // clickable while doing nothing.
+            let (go_fill, go_text) = if can_go_live {
+                (app.theme.palette.accent, Color32::BLACK)
+            } else {
+                (app.theme.palette.panel_alt, app.theme.palette.muted)
+            };
             if ui
                 .add_enabled(
                     can_go_live,
-                    Button::new(RichText::new("GO LIVE").strong().color(Color32::BLACK))
-                        .fill(app.theme.palette.accent)
+                    Button::new(RichText::new("GO LIVE").strong().color(go_text))
+                        .fill(go_fill)
                         .corner_radius(4.0),
                 )
                 .on_hover_text("Tayangkan item Preview ke Live (F5)")
+                .disabled_hint("Belum ada item siap di Preview. Pilih item jadwal atau ayat dulu.")
                 .clicked()
             {
                 app.request(AppAction::GoLive);
@@ -655,7 +712,13 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
     });
 }
 
-fn toolbar_button(ui: &mut Ui, icon: &str, tooltip: &str, enabled: bool) -> egui::Response {
+fn toolbar_button(
+    ui: &mut Ui,
+    icon: &str,
+    tooltip: &str,
+    enabled: bool,
+    disabled_reason: &str,
+) -> egui::Response {
     ui.add_enabled(
         enabled,
         Button::new(RichText::new(icon).size(15.0))
@@ -663,6 +726,7 @@ fn toolbar_button(ui: &mut Ui, icon: &str, tooltip: &str, enabled: bool) -> egui
             .frame(false),
     )
     .on_hover_text(tooltip)
+    .disabled_hint(disabled_reason)
 }
 
 fn mode_button(ui: &mut Ui, label: &str, active: bool, enabled: bool) -> egui::Response {
@@ -679,10 +743,11 @@ fn mode_button(ui: &mut Ui, label: &str, active: bool, enabled: bool) -> egui::R
     )
     .on_hover_text(match label {
         "Black" => "Blackout: layar audiens hitam, media Live dijeda (Ctrl+B)",
-        "Clear" => "Sembunyikan teks, latar tetap tampil (Ctrl+C)",
+        "Clear" => "Sembunyikan teks, latar tetap tampil (Ctrl+Shift+C)",
         "Logo" => "Tampilkan logo, media Live dijeda (Ctrl+L)",
         _ => "",
     })
+    .disabled_hint("Belum ada item Live, jadi mode output belum bisa diubah.")
 }
 
 fn open_settings(app: &mut NativeApp) {
@@ -767,6 +832,7 @@ fn draw_schedule(app: &mut NativeApp, ui: &mut Ui) {
                     Button::new(RichText::new("+").size(15.0)).frame(false),
                 )
                 .on_hover_text("Tambah resource ke jadwal")
+                .disabled_hint(NEED_SCHEDULE)
                 .clicked()
             {
                 app.resource_tab = ResourceTab::Songs;
@@ -777,6 +843,7 @@ fn draw_schedule(app: &mut NativeApp, ui: &mut Ui) {
                     Button::new(RichText::new("✓").size(12.0)).frame(false),
                 )
                 .on_hover_text("Periksa konsistensi jadwal")
+                .disabled_hint(NEED_SCHEDULE)
                 .clicked()
             {
                 app.request(AppAction::CheckSchedule);
@@ -787,6 +854,7 @@ fn draw_schedule(app: &mut NativeApp, ui: &mut Ui) {
                     Button::new(RichText::new("i").size(12.0)).frame(false),
                 )
                 .on_hover_text("Info jadwal")
+                .disabled_hint(NEED_SCHEDULE)
                 .clicked()
             {
                 app.open_schedule_info();
@@ -797,6 +865,7 @@ fn draw_schedule(app: &mut NativeApp, ui: &mut Ui) {
                     Button::new(RichText::new("▶").size(12.0)).frame(false),
                 )
                 .on_hover_text("Muat item terpilih ke Preview")
+                .disabled_hint(NEED_ITEM)
                 .clicked()
             {
                 if let Some(id) = app.selected_item_id.clone() {
@@ -881,6 +950,10 @@ fn draw_schedule(app: &mut NativeApp, ui: &mut Ui) {
                 let is_preview = preview_id.as_deref() == Some(item.id.as_str());
                 let (rect, response) =
                     ui.allocate_exact_size(Vec2::new(width, 50.0), Sense::click());
+                if app.schedule_scroll_to.as_deref() == Some(item.id.as_str()) {
+                    response.scroll_to_me(Some(Align::Center));
+                    app.schedule_scroll_to = None;
+                }
                 if selected {
                     ui.painter()
                         .rect_filled(rect, CornerRadius::same(5), p.selection);
@@ -1129,6 +1202,7 @@ fn draw_songs(app: &mut NativeApp, ui: &mut Ui) {
                 has_song,
                 Button::new(RichText::new("Edit").size(11.0)).frame(false),
             )
+            .disabled_hint("Pilih lagu dulu.")
             .clicked()
         {
             let id = app.selected_song_id.clone();
@@ -1149,6 +1223,7 @@ fn draw_songs(app: &mut NativeApp, ui: &mut Ui) {
                 .frame(false),
             )
             .on_hover_text("Tandai / lepas favorit")
+            .disabled_hint("Pilih lagu dulu.")
             .clicked()
         {
             app.set_selected_song_favorite(!selected_favorite);
@@ -1158,6 +1233,7 @@ fn draw_songs(app: &mut NativeApp, ui: &mut Ui) {
                 has_song,
                 Button::new(RichText::new("Hapus").size(11.0)).frame(false),
             )
+            .disabled_hint("Pilih lagu dulu.")
             .clicked()
         {
             if let Some(id) = app.selected_song_id.clone() {
@@ -1170,6 +1246,7 @@ fn draw_songs(app: &mut NativeApp, ui: &mut Ui) {
                 Button::new(RichText::new("+ Jadwal").size(11.0)).frame(false),
             )
             .on_hover_text("Tambah lagu terpilih ke jadwal")
+            .disabled_hint("Pilih lagu dulu, dan pastikan ada jadwal aktif.")
             .clicked()
         {
             if let Some(id) = app.selected_song_id.clone() {
@@ -1330,38 +1407,40 @@ fn draw_scriptures(app: &mut NativeApp, ui: &mut Ui) {
         .frame(Frame::NONE.inner_margin(Margin::symmetric(0, 2)))
         .show_separator_line(true)
         .show(ui, |ui| draw_scripture_dock(app, ui));
-    egui::ScrollArea::vertical()
-        .id_salt("scripture-panel")
-        .auto_shrink([false, false])
-        .show(ui, |ui| draw_scripture_body(app, ui));
+    draw_scripture_body(app, ui);
 }
 
 fn draw_scripture_body(app: &mut NativeApp, ui: &mut Ui) {
     let p = app.theme.palette;
     if app.bible_versions.is_empty() {
-        ui.add_space(16.0);
-        ui.vertical_centered(|ui| {
-            ui.label(RichText::new("Belum ada versi Alkitab").color(p.muted));
-            ui.label(
-                RichText::new("Impor paket AYT/WEB bawaan atau berkas JSON berlisensi.")
-                    .small()
-                    .color(p.faint),
-            );
-            ui.add_space(8.0);
-            if platform::bundled_bible_path("AYT").is_some()
-                && ui.button("Impor AYT (Indonesia)").clicked()
-            {
-                import_bundled_bible(app, "AYT");
-            }
-            if platform::bundled_bible_path("WEB").is_some()
-                && ui.button("Impor WEB (English)").clicked()
-            {
-                import_bundled_bible(app, "WEB");
-            }
-            if ui.button("Impor berkas JSON…").clicked() {
-                import_bible_file(app);
-            }
-        });
+        egui::ScrollArea::vertical()
+            .id_salt("scripture-empty")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.add_space(16.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(RichText::new("Belum ada versi Alkitab").color(p.muted));
+                    ui.label(
+                        RichText::new("Impor paket AYT/WEB bawaan atau berkas JSON berlisensi.")
+                            .small()
+                            .color(p.faint),
+                    );
+                    ui.add_space(8.0);
+                    if platform::bundled_bible_path("AYT").is_some()
+                        && ui.button("Impor AYT (Indonesia)").clicked()
+                    {
+                        import_bundled_bible(app, "AYT");
+                    }
+                    if platform::bundled_bible_path("WEB").is_some()
+                        && ui.button("Impor WEB (English)").clicked()
+                    {
+                        import_bundled_bible(app, "WEB");
+                    }
+                    if ui.button("Impor berkas JSON…").clicked() {
+                        import_bible_file(app);
+                    }
+                });
+            });
         return;
     }
 
@@ -1375,8 +1454,11 @@ fn draw_scripture_body(app: &mut NativeApp, ui: &mut Ui) {
     let primary_id = app.selected_bible_id.clone().unwrap_or_default();
     let primary_version = versions.iter().find(|version| version.id == primary_id);
 
-    ui.horizontal_wrapped(|ui| {
-        let width = (ui.available_width() - 210.0).clamp(120.0, 280.0);
+    ui.horizontal(|ui| {
+        // Keep the whole control strip on one line: at the default 290px panel
+        // width the old wrapping layout pushed "Opsi" onto its own row and the
+        // fixed header then overflowed the verse area.
+        let width = (ui.available_width() - 128.0).clamp(80.0, 280.0);
         egui::ComboBox::from_id_salt("bible-version")
             .selected_text(
                 primary_version
@@ -1408,7 +1490,11 @@ fn draw_scripture_body(app: &mut NativeApp, ui: &mut Ui) {
                     }
                 }
             });
-        if ui.button("Impor…").clicked() {
+        if ui
+            .add(Button::new(RichText::new("Impor…").size(11.0)).frame(false))
+            .on_hover_text("Impor paket Alkitab JSON atau .ewb")
+            .clicked()
+        {
             import_bible_file(app);
         }
         let mut compare = app.scripture_compare;
@@ -1476,6 +1562,7 @@ fn draw_scripture_body(app: &mut NativeApp, ui: &mut Ui) {
         });
         if compare_changed {
             app.scripture_compare = compare;
+            app.scripture_scroll_top = true;
             if compare {
                 let current = app.scripture_compare_id.clone();
                 if current.as_deref().is_none_or(|id| id == primary_id) {
@@ -1519,6 +1606,7 @@ fn draw_scripture_body(app: &mut NativeApp, ui: &mut Ui) {
                     .min_size(Vec2::new(22.0, 18.0)),
             )
             .on_hover_text("Pasal sebelumnya")
+            .disabled_hint("Sudah di pasal pertama.")
             .clicked()
         {
             nav = -1;
@@ -1542,6 +1630,7 @@ fn draw_scripture_body(app: &mut NativeApp, ui: &mut Ui) {
                     .min_size(Vec2::new(22.0, 18.0)),
             )
             .on_hover_text("Pasal berikutnya")
+            .disabled_hint("Sudah di pasal terakhir.")
             .clicked()
         {
             nav = 1;
@@ -1554,19 +1643,60 @@ fn draw_scripture_body(app: &mut NativeApp, ui: &mut Ui) {
             );
         }
     });
-    if app.scripture_compare {
-        if let Some(compare) = app.scripture_compare_result.clone() {
-            draw_bible_compare_inline(ui, &compare, &p);
-        } else if let Some(note) = app.scripture_compare_note.clone() {
-            ui.label(RichText::new(note).small().color(p.warning));
-        }
-    }
     if nav != 0 {
         app.navigate_scripture_chapter(nav);
         return;
     }
+    // The inline comparison lives inside the scroll body, not in the pinned
+    // header: a long verse in the second version made the header taller than the
+    // panel and painted the comparison over the search dock.
+    let compare_inline = if app.scripture_compare {
+        Some((
+            app.scripture_compare_result.clone(),
+            app.scripture_compare_note.clone(),
+        ))
+    } else {
+        None
+    };
     ui.add_space(2.0);
-    draw_bible_chapter(app, ui, &view, &p);
+    // Only the verse body scrolls. The version picker, attribution and chapter
+    // navigation stay pinned above it so changing version or moving chapters
+    // never requires scrolling back to the top of a long chapter. The scroll
+    // area is given an explicit rect: when the pinned header is taller than the
+    // remaining space, an unconstrained ScrollArea computes a bogus height and
+    // paints verses over the search dock.
+    let remaining = ui.available_height().max(0.0);
+    if remaining < 36.0 {
+        ui.label(
+            RichText::new("Perbesar panel Alkitab untuk membaca ayat.")
+                .size(9.5)
+                .color(p.faint),
+        );
+        return;
+    }
+    ui.allocate_ui_with_layout(
+        Vec2::new(ui.available_width(), remaining),
+        Layout::top_down(Align::Min),
+        |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("scripture-chapter")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if std::mem::take(&mut app.scripture_scroll_top) {
+                        ui.scroll_to_cursor(Some(Align::TOP));
+                    }
+                    if let Some((compare, note)) = &compare_inline {
+                        if let Some(compare) = compare {
+                            draw_bible_compare_inline(ui, compare, &p);
+                        } else if let Some(note) = note {
+                            ui.label(RichText::new(note).small().color(p.warning));
+                        }
+                        ui.add_space(2.0);
+                    }
+                    draw_bible_chapter(app, ui, &view, &p);
+                });
+        },
+    );
 }
 
 fn draw_scripture_dock(app: &mut NativeApp, ui: &mut Ui) {
@@ -1576,8 +1706,10 @@ fn draw_scripture_dock(app: &mut NativeApp, ui: &mut Ui) {
     let mut jump = None;
     ui.horizontal(|ui| {
         let has_matches = !app.scripture_matches.is_empty();
-        let reserved = if has_matches { 120.0 } else { 64.0 };
-        let search_width = (ui.available_width() - reserved).max(80.0);
+        // Reserve room for "Cari" plus the match navigation. 120px pushed the
+        // "next match" arrow outside the panel whenever matches existed.
+        let reserved = if has_matches { 158.0 } else { 56.0 };
+        let search_width = (ui.available_width() - reserved).max(70.0);
         let response = ui.add(
             egui::TextEdit::singleline(&mut app.scripture_reference)
                 .hint_text("Yohanes 3:16 atau kata kunci")
@@ -1601,6 +1733,7 @@ fn draw_scripture_dock(app: &mut NativeApp, ui: &mut Ui) {
                         .min_size(Vec2::new(22.0, 18.0)),
                 )
                 .on_hover_text("Hasil pencarian sebelumnya")
+                .disabled_hint("Sudah di hasil pencarian pertama.")
                 .clicked()
             {
                 jump = Some(index - 1);
@@ -1618,6 +1751,7 @@ fn draw_scripture_dock(app: &mut NativeApp, ui: &mut Ui) {
                         .min_size(Vec2::new(22.0, 18.0)),
                 )
                 .on_hover_text("Hasil pencarian berikutnya")
+                .disabled_hint("Sudah di hasil pencarian terakhir.")
                 .clicked()
             {
                 jump = Some(index + 1);
@@ -1633,15 +1767,41 @@ fn draw_scripture_dock(app: &mut NativeApp, ui: &mut Ui) {
     if let Some(index) = jump {
         app.jump_scripture_match(index);
     }
+    // Keep the selection/notice on its own full-width line. Squeezing it into
+    // the action row truncated it to "Te…" at the default panel width.
+    let status = if let Some(notice) = app.scripture_notice.clone() {
+        Some((notice, p.warning))
+    } else if let Some(result) = app.scripture_result.as_ref() {
+        let selected = if app.scripture_manual_selection && app.scripture_selected.len() > 1 {
+            format!(
+                "Terpilih: {} ({} ayat)",
+                result.reference,
+                app.scripture_selected.len()
+            )
+        } else {
+            format!("Terpilih: {}", result.reference)
+        };
+        Some((selected, p.muted))
+    } else {
+        app.scripture_chapter
+            .as_ref()
+            .map(|view| (format!("{} {}", view.book_name, view.chapter), p.muted))
+    };
+    let has_result = app.scripture_result.is_some();
     ui.horizontal_wrapped(|ui| {
         if ui
             .add_enabled(
-                app.scripture_result.is_some(),
-                Button::new(RichText::new("Pratinjau").size(11.0))
-                    .fill(p.accent)
-                    .stroke(Stroke::NONE),
+                has_result,
+                Button::new(RichText::new("Pratinjau").size(11.0).color(if has_result {
+                    Color32::BLACK
+                } else {
+                    p.faint
+                }))
+                .fill(if has_result { p.accent } else { p.panel_alt })
+                .stroke(Stroke::NONE),
             )
             .on_hover_text("Muat ayat ke Preview tanpa menambahkannya ke jadwal")
+            .disabled_hint("Pilih satu ayat dulu (klik ayat pada pasal atau hasil pencarian).")
             .clicked()
         {
             app.request(AppAction::PreviewScripture);
@@ -1652,6 +1812,7 @@ fn draw_scripture_dock(app: &mut NativeApp, ui: &mut Ui) {
                 Button::new(RichText::new("+ Jadwal").size(11.0)).frame(false),
             )
             .on_hover_text("Tambahkan ayat ke jadwal")
+            .disabled_hint("Pilih ayat dulu, dan pastikan ada jadwal aktif.")
             .clicked()
         {
             app.request(AppAction::AddScripture);
@@ -1662,6 +1823,7 @@ fn draw_scripture_dock(app: &mut NativeApp, ui: &mut Ui) {
                 Button::new(RichText::new("Salin").size(11.0)).frame(false),
             )
             .on_hover_text("Salin referensi dan teks ayat")
+            .disabled_hint("Pilih ayat dulu untuk menyalin teksnya.")
             .clicked()
         {
             if let Some(result) = app.scripture_result.as_ref() {
@@ -1685,30 +1847,38 @@ fn draw_scripture_dock(app: &mut NativeApp, ui: &mut Ui) {
                 Button::new(RichText::new("Buka perbandingan").size(11.0)).frame(false),
             )
             .on_hover_text("Buka jendela perbandingan dua versi")
+            .disabled_hint(
+                "Butuh satu ayat terpilih dan dua versi Alkitab; pilih ayat lalu bandingkan.",
+            )
             .clicked()
         {
             app.dialog = Dialog::BibleCompare;
         }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let notice = app.scripture_notice.clone();
-            let (label, color) = if let Some(notice) = notice {
-                (Some(notice), p.warning)
-            } else if let Some(result) = app.scripture_result.as_ref() {
-                (Some(format!("Terpilih: {}", result.reference)), p.muted)
-            } else {
-                (
-                    app.scripture_chapter
-                        .as_ref()
-                        .map(|view| format!("{} {}", view.book_name, view.chapter)),
-                    p.muted,
-                )
-            };
-            if let Some(label) = label {
-                ui.add(egui::Label::new(RichText::new(&label).size(9.0).color(color)).truncate())
-                    .on_hover_text(label);
+    });
+    if let Some((label, color)) = status {
+        ui.add_space(1.0);
+        ui.horizontal(|ui| {
+            // "Seluruh pasal" sits on the status line: the primary action row
+            // already holds Pratinjau/+ Jadwal/Salin/Buka perbandingan and would
+            // wrap to a second line in the default panel width.
+            let show_all = app.scripture_chapter_has_unselected();
+            let button_width = if show_all { 78.0 } else { 0.0 };
+            let label_width = (ui.available_width() - button_width).max(40.0);
+            ui.add_sized(
+                [label_width, 14.0],
+                egui::Label::new(RichText::new(&label).size(9.0).color(color)).truncate(),
+            )
+            .on_hover_text(&label);
+            if show_all
+                && ui
+                    .add(Button::new(RichText::new("Seluruh pasal").size(9.0)).frame(false))
+                    .on_hover_text("Pilih semua ayat di pasal ini")
+                    .clicked()
+            {
+                app.select_scripture_chapter_all();
             }
         });
-    });
+    }
 }
 
 fn bible_attribution_line(ui: &mut Ui, version: &BibleVersionSummary, p: &theme::Palette) {
@@ -1754,9 +1924,9 @@ fn draw_bible_chapter(
         .as_ref()
         .and_then(|control| control.preview.as_ref())
         .map(|preview| preview.item_id.clone());
-    let width = (ui.available_width() - 34.0).max(80.0);
-    let mut clicked: Option<i64> = None;
-    let mut activate: Option<(i64, bool)> = None;
+    let modifiers = ui.input(|input| input.modifiers);
+    let mut clicked: Option<(i64, bool, bool)> = None;
+    let mut activate: Option<i64> = None;
     let mut scrolled = false;
     for verse in &view.verses {
         let is_selected = selected.contains(&verse.verse);
@@ -1781,6 +1951,11 @@ fn draw_bible_chapter(
                             );
                         },
                     );
+                    // Compute the wrap width from the space that is actually left
+                    // after the verse-number gutter. Using the panel width here
+                    // made the row overflow, which grew the whole left panel to
+                    // its maximum and clipped the last word of long verses.
+                    let width = (ui.available_width() - 4.0).max(80.0);
                     let job = bible_verse_job(
                         &verse.text,
                         view.query.as_deref(),
@@ -1790,41 +1965,40 @@ fn draw_bible_chapter(
                         width,
                     );
                     let response = ui
-                        .add(egui::Label::new(job).selectable(true))
-                        .on_hover_text("Klik: pilih ayat · Klik dua kali: Pratinjau · lagi: Live");
+                        .add(egui::Label::new(job).wrap().selectable(true))
+                        .on_hover_text(
+                            "Klik: pilih ayat · klik ayat bersebelahan: gabung \
+                             (mis. 1-2) · Shift+klik: rentang · Ctrl+klik: tambah/hapus · \
+                             klik dua kali: Pratinjau, sekali lagi: Live",
+                        );
                     if response.double_clicked() {
-                        let reference =
-                            format!("{} {}:{}", view.book_name, view.chapter, verse.verse);
-                        let preview_id =
-                            resource_scripture_preview_id(&view.version_id, &reference);
-                        activate = Some((
-                            verse.verse,
-                            current_preview_id.as_deref() == Some(preview_id.as_str()),
-                        ));
+                        activate = Some(verse.verse);
                     } else if response.clicked() {
-                        clicked = Some(verse.verse);
+                        clicked = Some((verse.verse, modifiers.shift, modifiers.command));
                     }
                     if scroll_to == Some(verse.verse) && !scrolled {
-                        response.scroll_to_me(Some(Align::Center));
+                        response.scroll_to_me(Some(Align::TOP));
                         scrolled = true;
                     }
                 });
             });
         ui.add_space(1.0);
     }
-    if let Some(verse) = clicked {
-        app.select_scripture_verse(verse);
+    if let Some((verse, extend, toggle)) = clicked {
+        app.scripture_click_verse(verse, extend, toggle);
     }
-    if let Some((verse, go_live)) = activate {
-        app.select_scripture_verse(verse);
-        let reference = format!("{} {}:{}", view.book_name, view.chapter, verse);
-        let key = format!("scripture:{}:{}", view.version_id, reference);
-        if go_live || app.allow_resource_double_click(&key) {
-            app.request(if go_live {
-                AppAction::GoLive
-            } else {
-                AppAction::PreviewScripture
-            });
+    if let Some(verse) = activate {
+        app.activate_scripture_verse(verse);
+        if let Some(result) = app.scripture_result.clone() {
+            let key = resource_scripture_preview_id(&result.version_id, &result.reference);
+            let go_live = current_preview_id.as_deref() == Some(key.as_str());
+            if go_live || app.allow_resource_double_click(&key) {
+                app.request(if go_live {
+                    AppAction::GoLive
+                } else {
+                    AppAction::PreviewScripture
+                });
+            }
         }
     }
     app.scripture_scroll_to = None;
@@ -1981,6 +2155,7 @@ fn draw_preview(app: &mut NativeApp, ui: &mut Ui) {
                     Button::new(RichText::new("›").size(14.0)).frame(false),
                 )
                 .on_hover_text("Slide Preview berikutnya")
+                .disabled_hint("Belum ada item di Preview.")
                 .clicked()
             {
                 if let Some(service) = app.service_ref() {
@@ -1995,6 +2170,7 @@ fn draw_preview(app: &mut NativeApp, ui: &mut Ui) {
                     Button::new(RichText::new("‹").size(14.0)).frame(false),
                 )
                 .on_hover_text("Slide Preview sebelumnya")
+                .disabled_hint("Belum ada item di Preview atau sudah di slide pertama.")
                 .clicked()
             {
                 if let (Some(service), Some(view)) = (app.service_ref(), preview.as_ref()) {
@@ -2540,6 +2716,11 @@ fn draw_live_stage(app: &mut NativeApp, ui: &mut Ui) {
                 Button::new(RichText::new("«").size(15.0)).frame(false),
             )
             .on_hover_text("Item sebelumnya di Live (Page Up)")
+            .disabled_hint(if has_live {
+                "Resource Live tidak punya item sebelumnya."
+            } else {
+                NEED_LIVE
+            })
             .clicked()
         {
             app.request(AppAction::PreviousItem);
@@ -2550,6 +2731,7 @@ fn draw_live_stage(app: &mut NativeApp, ui: &mut Ui) {
                 Button::new(RichText::new("‹").size(15.0)).frame(false),
             )
             .on_hover_text("Slide sebelumnya (P atau panah atas)")
+            .disabled_hint(NEED_LIVE)
             .clicked()
         {
             app.request(AppAction::PreviousSlide);
@@ -2560,6 +2742,7 @@ fn draw_live_stage(app: &mut NativeApp, ui: &mut Ui) {
                 Button::new(RichText::new("›").size(15.0)).frame(false),
             )
             .on_hover_text("Slide berikutnya (N atau panah bawah)")
+            .disabled_hint(NEED_LIVE)
             .clicked()
         {
             app.request(AppAction::NextSlide);
@@ -2570,6 +2753,11 @@ fn draw_live_stage(app: &mut NativeApp, ui: &mut Ui) {
                 Button::new(RichText::new("»").size(15.0)).frame(false),
             )
             .on_hover_text("Item berikutnya di Live (Page Down)")
+            .disabled_hint(if has_live {
+                "Resource Live tidak punya item berikutnya."
+            } else {
+                NEED_LIVE
+            })
             .clicked()
         {
             app.request(AppAction::NextItem);
@@ -2581,6 +2769,7 @@ fn draw_live_stage(app: &mut NativeApp, ui: &mut Ui) {
                     Button::new(RichText::new("■").size(13.0)).frame(false),
                 )
                 .on_hover_text("Hentikan Live dan kosongkan output audiens (F6)")
+                .disabled_hint(NEED_LIVE)
                 .clicked()
             {
                 app.request(AppAction::StopLive);
@@ -2737,6 +2926,7 @@ fn draw_media_grid(app: &mut NativeApp, ui: &mut Ui) {
                 Button::new(RichText::new("+").size(13.0)),
             )
             .on_hover_text("Tambah media terpilih ke jadwal")
+            .disabled_hint("Pilih media dulu, dan pastikan ada jadwal aktif.")
             .clicked()
         {
             if let Some(id) = app.selected_media_id.clone() {
@@ -2746,6 +2936,7 @@ fn draw_media_grid(app: &mut NativeApp, ui: &mut Ui) {
         if ui
             .add_enabled(has_selected, Button::new(RichText::new("×").size(13.0)))
             .on_hover_text("Hapus media terpilih")
+            .disabled_hint("Pilih media dulu.")
             .clicked()
         {
             if let Some(id) = app.selected_media_id.clone() {
@@ -2955,6 +3146,7 @@ fn draw_background_grid(app: &mut NativeApp, ui: &mut Ui) {
         if ui
             .add_enabled(has_selected, Button::new(RichText::new("Edit").size(10.5)))
             .on_hover_text("Edit latar terpilih")
+            .disabled_hint("Pilih latar dulu.")
             .clicked()
         {
             edit = app.selected_background_id.clone();
@@ -2965,6 +3157,7 @@ fn draw_background_grid(app: &mut NativeApp, ui: &mut Ui) {
                 Button::new(RichText::new("Global").size(10.5)),
             )
             .on_hover_text("Jadikan latar global")
+            .disabled_hint("Pilih latar dulu.")
             .clicked()
         {
             global = app.selected_background_id.clone();
@@ -2975,6 +3168,11 @@ fn draw_background_grid(app: &mut NativeApp, ui: &mut Ui) {
                 Button::new(RichText::new("VJ").size(10.5)),
             )
             .on_hover_text("Pakai latar terpilih sebagai VJ Live")
+            .disabled_hint(if live {
+                "Pilih latar dulu."
+            } else {
+                "VJ butuh item Live; pilih latar lalu Go Live dulu."
+            })
             .clicked()
         {
             vj = app.selected_background_id.clone();
@@ -2982,6 +3180,7 @@ fn draw_background_grid(app: &mut NativeApp, ui: &mut Ui) {
         if ui
             .add_enabled(live, Button::new(RichText::new("Reset VJ").size(10.5)))
             .on_hover_text("Kembalikan background Live ke latar item")
+            .disabled_hint(NEED_LIVE)
             .clicked()
         {
             app.request(AppAction::ClearVj);
