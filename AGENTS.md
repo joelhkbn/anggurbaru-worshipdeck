@@ -4,6 +4,8 @@ This file is the engineering contract for agents and contributors. It supersedes
 
 ## 1. Product identity
 
+Use [ubiquitous_language.md](ubiquitous_language.md) as the source of truth for domain terminology. Agree on new terms there before implementing them.
+
 **Anggur Baru Worship Deck** is a single-user, offline, native Windows desktop application for worship presentation. It is a ground-up native rewrite inspired by the **observed workflow** of EasyWorship 2009, not a code port and not a browser app.
 
 Non-negotiable product rules:

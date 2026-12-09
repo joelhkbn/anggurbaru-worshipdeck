@@ -1391,6 +1391,17 @@ pub fn relink_item_asset(
     target: &str,
     new_path: &str,
 ) -> AppResult<ScheduleItem> {
+    relink_with_expected_hash(conn, data, item_id, target, new_path, None)
+}
+
+fn relink_with_expected_hash(
+    conn: &mut Connection,
+    data: &crate::paths::DataPaths,
+    item_id: &str,
+    target: &str,
+    new_path: &str,
+    expected_hash: Option<&str>,
+) -> AppResult<ScheduleItem> {
     let canonical = std::fs::canonicalize(new_path)
         .map_err(|_| AppError::msg(format!("File relink tidak ditemukan: {new_path}")))?;
     if !canonical.is_file() {
@@ -1400,6 +1411,9 @@ pub fn relink_item_asset(
         AppError::msg("Format file relink tidak didukung. Gunakan PNG/JPG/WebP/BMP/MP4/MP3/WAV.")
     })?;
     let sha = media::hash_file(&canonical).map_err(AppError::msg)?;
+    if expected_hash.is_some_and(|expected| expected != sha) {
+        return Err(AppError::msg("Isi berkas berubah sejak pemindaian."));
+    }
     let abs = canonical.display().to_string();
     let mut item = get_item(conn, data, item_id)?;
 
@@ -1477,9 +1491,14 @@ pub fn bulk_relink(
     let missing = missing_assets(conn, data, schedule_id)?;
     let mut relinked = 0usize;
     let mut warnings = Vec::new();
-    let by_hash: HashMap<&str, &RelinkCandidate> = candidates
+    let by_hash: HashMap<(&str, &str), &RelinkCandidate> = candidates
         .iter()
-        .map(|candidate| (candidate.sha256.as_str(), candidate))
+        .map(|candidate| {
+            (
+                (candidate.sha256.as_str(), candidate.kind.as_str()),
+                candidate,
+            )
+        })
         .collect();
     let by_name: HashMap<(String, String), Vec<&RelinkCandidate>> = {
         let mut map: HashMap<(String, String), Vec<&RelinkCandidate>> = HashMap::new();
@@ -1510,20 +1529,25 @@ pub fn bulk_relink(
                 }
             }
         };
-        let candidate = asset
-            .sha256
-            .as_deref()
-            .and_then(|sha| by_hash.get(sha).copied())
-            .filter(|candidate| candidate.kind == expected_kind)
-            .or_else(|| {
+        let candidate = match asset.sha256.as_deref() {
+            Some(sha) => by_hash.get(&(sha, expected_kind)).copied(),
+            None => {
                 let key = (asset.file_name.to_lowercase(), expected_kind.to_string());
                 by_name
                     .get(&key)
                     .filter(|matches| matches.len() == 1)
                     .map(|matches| matches[0])
-            });
+            }
+        };
         if let Some(candidate) = candidate {
-            match relink_item_asset(conn, data, &asset.item_id, &asset.kind, &candidate.path) {
+            match relink_with_expected_hash(
+                conn,
+                data,
+                &asset.item_id,
+                &asset.kind,
+                &candidate.path,
+                Some(&candidate.sha256),
+            ) {
                 Ok(_) => relinked += 1,
                 Err(error) => warnings.push(format!(
                     "{} ({}): {error}",
@@ -1965,6 +1989,81 @@ mod tests {
         let updated = set_background(&mut env.conn, &env.paths, &item.id, Some(&bg.id)).unwrap();
         assert!(!updated.background_is_auto);
         assert_eq!(updated.background_id.as_deref(), Some(bg.id.as_str()));
+    }
+
+    #[test]
+    fn bulk_relink_preserves_missing_assets_until_identity_matches() {
+        let mut env = env();
+        let asset = import_image(&mut env);
+        let schedule = create(&env.conn, &env.paths, "Relink", None, None, None).unwrap();
+        let added = add_media(
+            &mut env.conn,
+            &env.paths,
+            &schedule.id,
+            &asset.id,
+            "contain",
+            false,
+            None,
+        )
+        .unwrap();
+        let mut item = get_item(&env.conn, &env.paths, &added.item_id).unwrap();
+        let ItemSnapshot::Media(original) = &mut item.snapshot else {
+            unreachable!()
+        };
+        let source = resolve_stored_path(&env.paths, &original.path, original.managed).unwrap();
+        fs_remove(&source);
+        let missing = missing_assets(&env.conn, &env.paths, &schedule.id)
+            .unwrap()
+            .remove(0);
+        let replacement = env._dir.path().join(&missing.file_name);
+        RgbImage::new(8, 8).save(&replacement).unwrap();
+        let other_hash = media::hash_file(&replacement).unwrap();
+        assert_ne!(Some(&other_hash), missing.sha256.as_ref());
+        let mut candidate = RelinkCandidate {
+            path: replacement.display().to_string(),
+            file_name: missing.file_name.clone(),
+            sha256: other_hash.clone(),
+            kind: "image".into(),
+        };
+        // A different file, and a file replaced after the scan, must both stay missing.
+        for scanned_hash in [&other_hash, missing.sha256.as_ref().unwrap()] {
+            candidate.sha256.clone_from(scanned_hash);
+            let report = bulk_relink(
+                &mut env.conn,
+                &env.paths,
+                &schedule.id,
+                std::slice::from_ref(&candidate),
+            )
+            .unwrap();
+            assert_eq!(report.relinked, 0);
+            assert_eq!(report.remaining.len(), 1);
+            assert_eq!(report.remaining[0].path, missing.path);
+            assert_eq!(report.remaining[0].sha256, missing.sha256);
+        }
+
+        original.sha256 = None;
+        update_content(&mut env.conn, &env.paths, &added.item_id, item.snapshot).unwrap();
+        candidate.sha256 = other_hash;
+        let second_dir = env._dir.path().join("second");
+        std::fs::create_dir(&second_dir).unwrap();
+        let second = second_dir.join(&missing.file_name);
+        std::fs::copy(&replacement, &second).unwrap();
+        let mut candidates = vec![
+            RelinkCandidate {
+                path: second.display().to_string(),
+                file_name: candidate.file_name.clone(),
+                sha256: candidate.sha256.clone(),
+                kind: candidate.kind.clone(),
+            },
+            candidate,
+        ];
+        let ambiguous = bulk_relink(&mut env.conn, &env.paths, &schedule.id, &candidates).unwrap();
+        assert_eq!(ambiguous.relinked, 0);
+        assert_eq!(ambiguous.remaining.len(), 1);
+        candidates.pop();
+        let unique = bulk_relink(&mut env.conn, &env.paths, &schedule.id, &candidates).unwrap();
+        assert_eq!(unique.relinked, 1);
+        assert!(unique.remaining.is_empty());
     }
 
     #[test]

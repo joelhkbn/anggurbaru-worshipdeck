@@ -874,7 +874,7 @@ fn check_dialog(
                     if ui
                         .button("Relink massal dari folder…")
                         .on_hover_text(
-                            "Cari semua berkas hilang di satu folder lalu sambungkan otomatis berdasarkan nama berkas",
+                            "Cocokkan isi dan jenis berkas. Untuk aset lama tanpa hash, gunakan satu berkas dengan nama dan jenis yang sama.",
                         )
                         .clicked()
                     {
