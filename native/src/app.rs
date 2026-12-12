@@ -440,7 +440,10 @@ pub enum Dialog {
     BibleAttribution,
     BibleCompare,
     Settings(Box<SettingsDraft>),
-    Check(ScheduleCheckReport),
+    Check {
+        report: ScheduleCheckReport,
+        screens: crate::dialogs::ScreenCheck,
+    },
     About,
     Shortcuts,
     Guide {
@@ -576,6 +579,7 @@ pub struct NativeApp {
     pub schedule_scroll_to: Option<String>,
     pub control: Option<Arc<ControlSnapshot>>,
     pub live_notes: Option<String>,
+    pub mobile_remote: crate::mobile_remote::MobileRemote,
 
     pub resource_tab: ResourceTab,
     pub live_browser_tab: LiveBrowserTab,
@@ -739,6 +743,7 @@ impl NativeApp {
             schedule_scroll_to: None,
             control: None,
             live_notes: None,
+            mobile_remote: crate::mobile_remote::MobileRemote::default(),
             resource_tab: ResourceTab::Songs,
             live_browser_tab: LiveBrowserTab::default(),
             preview_slide_display: workspace::SlideDisplay::Full,
@@ -2253,7 +2258,12 @@ impl NativeApp {
                 AppAction::CheckSchedule => {
                     if let (Some(id), Some(service)) = (self.schedule_id(), self.service()) {
                         match service.check_schedule(&id) {
-                            Ok(report) => self.dialog = Dialog::Check(report),
+                            Ok(report) => {
+                                self.dialog = Dialog::Check {
+                                    report,
+                                    screens: crate::dialogs::ScreenCheck::capture(self),
+                                };
+                            }
                             Err(error) => self.error(error),
                         }
                     } else {
@@ -3453,10 +3463,25 @@ impl eframe::App for NativeApp {
         self.on_tick(&ctx);
         workspace::draw(self, ui);
         crate::dialogs::show(self, &ctx);
+        self.mobile_remote.draw(&ctx);
         if matches!(self.dialog, Dialog::None) && !ctx.egui_wants_keyboard_input() {
             self.handle_shortcuts(&ctx);
         }
-        if self.process_actions() {
+        let pending_local_action = self.process_actions();
+        let mobile_direction = self.mobile_remote.tick(
+            self.control.as_deref(),
+            !pending_local_action && matches!(self.dialog, Dialog::None),
+        );
+        if let Some(direction) = mobile_direction {
+            use crate::mobile_remote::Direction;
+            self.request(match direction {
+                Direction::Previous => AppAction::PreviousSlide,
+                Direction::Forward => AppAction::NextSlide,
+            });
+            self.process_actions();
+            self.mobile_remote.tick(self.control.as_deref(), false);
+        }
+        if pending_local_action || mobile_direction.is_some() {
             self.update_transition_state();
             ctx.request_repaint();
         }

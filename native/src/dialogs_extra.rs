@@ -10,6 +10,7 @@ use eframe::egui::{
     self, Align, Button, Color32, ComboBox, Frame, Margin, RichText, ScrollArea, Stroke, TextEdit,
     Ui,
 };
+use worship_core::easyworship::EasyWorshipScheduleStatus;
 
 fn dialog_frame(p: &theme::Palette) -> Frame {
     Frame::window(&egui::Style::default())
@@ -1292,11 +1293,19 @@ pub fn easyworship_schedule_import_dialog(
             );
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                ui.add(
-                    TextEdit::singleline(&mut form.path)
-                        .desired_width(410.0)
-                        .hint_text("Berkas jadwal .ews"),
-                );
+                if ui
+                    .add(
+                        TextEdit::singleline(&mut form.path)
+                            .desired_width(410.0)
+                            .hint_text("Berkas jadwal .ews"),
+                    )
+                    .changed()
+                {
+                    // A new file needs its own preview and confirmation.
+                    form.preview = None;
+                    form.confirmed = false;
+                    form.error = None;
+                }
                 if ui.button("Pilih .ews…").clicked() {
                     if let Some(path) = platform::pick_file(
                         "Pilih jadwal EasyWorship",
@@ -1324,61 +1333,61 @@ pub fn easyworship_schedule_import_dialog(
             if let Some(preview) = form.preview.as_ref() {
                 ui.add_space(8.0);
                 let slides: usize = preview.songs.iter().map(|song| song.slides.len()).sum();
+                let unsupported = preview
+                    .items
+                    .iter()
+                    .filter(|item| {
+                        matches!(item.status, EasyWorshipScheduleStatus::Unsupported { .. })
+                    })
+                    .count();
+                let unreadable = preview.skipped_items - unsupported;
                 ui.label(
                     RichText::new(format!(
-                        "{} lagu · {} slide · {} item belum didukung",
+                        "{} lagu siap diimpor ({} slide) · {} belum didukung · {} lagu tidak terbaca",
                         preview.songs.len(),
                         slides,
-                        preview.skipped_items
+                        unsupported,
+                        unreadable
                     ))
                     .strong(),
                 );
-                if !preview.warnings.is_empty() {
-                    ui.label(
-                        RichText::new(format!(
-                            "{} peringatan saat membaca jadwal:",
-                            preview.warnings.len()
-                        ))
-                        .small()
-                        .color(p.warning),
-                    );
-                    for warning in preview.warnings.iter().take(3) {
-                        ui.label(
-                            RichText::new(format!("• {warning}"))
-                                .small()
-                                .color(p.muted),
-                        );
-                    }
-                }
-                ui.add_space(4.0);
-                Frame::NONE
-                    .fill(p.panel_alt)
-                    .inner_margin(Margin::same(8))
-                    .show(ui, |ui| {
-                        ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
-                            for song in preview.songs.iter().take(100) {
-                                ui.horizontal(|ui| {
-                                    ui.label(RichText::new("•").color(p.faint));
-                                    ui.label(RichText::new(&song.title).small());
-                                    if let Some(author) = song.author.as_deref() {
-                                        ui.label(
-                                            RichText::new(author).small().color(p.muted),
-                                        );
+                if preview.items.is_empty() {
+                    ui.label(RichText::new("Jadwal ini tidak berisi item.").color(p.muted));
+                } else {
+                    ui.label(RichText::new("Urutan jadwal sumber").small().color(p.muted));
+                    Frame::NONE
+                        .fill(p.panel_alt)
+                        .inner_margin(Margin::same(8))
+                        .show(ui, |ui| {
+                            let row_height = ui.text_style_height(&egui::TextStyle::Body);
+                            ScrollArea::vertical()
+                                .id_salt("easyworship-items")
+                                .max_height(174.0)
+                                .show_rows(ui, row_height, preview.items.len(), |ui, rows| {
+                                    for item in &preview.items[rows] {
+                                        let (text, color) = match &item.status {
+                                            EasyWorshipScheduleStatus::Song { slides } => {
+                                                (format!("Siap · {slides} slide"), p.text)
+                                            }
+                                            EasyWorshipScheduleStatus::Unsupported { kind } => {
+                                                (format!("Dilewati · {kind} belum didukung"), p.warning)
+                                            }
+                                            EasyWorshipScheduleStatus::Unreadable { reason } => {
+                                                (format!("Dilewati · {reason}"), p.danger)
+                                            }
+                                        };
+                                        let label =
+                                            format!("{}. {} — {text}", item.position, item.title);
+                                        ui.add_sized(
+                                            [ui.available_width(), row_height],
+                                            egui::Label::new(RichText::new(&label).color(color))
+                                                .truncate(),
+                                        )
+                                        .on_hover_text(label);
                                     }
                                 });
-                            }
-                            if preview.songs.len() > 100 {
-                                ui.label(
-                                    RichText::new(format!(
-                                        "…dan {} lagu lainnya",
-                                        preview.songs.len() - 100
-                                    ))
-                                    .small()
-                                    .color(p.faint),
-                                );
-                            }
                         });
-                    });
+                }
             }
             ui.add_space(8.0);
             ui.checkbox(
@@ -1391,7 +1400,7 @@ pub fn easyworship_schedule_import_dialog(
             );
             ui.label(
                 RichText::new(
-                    "Saat ini hanya item lagu yang diimpor. Item Alkitab, media, PowerPoint, DVD, dan audio dilewati dengan peringatan; urutannya tidak ditebak.",
+                    "Hanya lagu yang diimpor. Lagu yang dapat dibaca tetap mengikuti urutan sumber.",
                 )
                 .small()
                 .color(p.muted),

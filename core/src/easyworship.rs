@@ -31,6 +31,21 @@ pub struct EasyWorshipSchedule {
     pub songs: Vec<SongInput>,
     pub skipped_items: usize,
     pub warnings: Vec<String>,
+    pub items: Vec<EasyWorshipScheduleRow>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EasyWorshipScheduleRow {
+    pub position: usize,
+    pub title: String,
+    pub status: EasyWorshipScheduleStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EasyWorshipScheduleStatus {
+    Song { slides: usize },
+    Unsupported { kind: &'static str },
+    Unreadable { reason: String },
 }
 
 type SongSource = (Vec<u8>, Option<Vec<u8>>, Vec<u8>);
@@ -1159,6 +1174,51 @@ fn schedule_type_label(raw: u8) -> &'static str {
     }
 }
 
+fn read_schedule_song(
+    data: &[u8],
+    record: usize,
+    table_end: usize,
+    title: &str,
+) -> AppResult<SongInput> {
+    let blob_offset =
+        u32::from_le_bytes(data[record + 0x320..record + 0x324].try_into().unwrap()) as usize;
+    if blob_offset < table_end || blob_offset.saturating_add(4) > data.len() {
+        return Err(AppError::msg("Offset lirik tidak valid."));
+    }
+    let blob_len =
+        u32::from_le_bytes(data[blob_offset..blob_offset + 4].try_into().unwrap()) as usize;
+    if blob_len == 0
+        || blob_len > MAX_SCHEDULE_RTF_BYTES
+        || blob_offset.saturating_add(4 + blob_len) > data.len()
+    {
+        return Err(AppError::msg("Panjang lirik tidak valid."));
+    }
+    let raw = schedule_decompress(&data[blob_offset + 4..blob_offset + 4 + blob_len], "Lirik")?;
+    let slides = slides_from_rtf(&raw);
+    if slides.is_empty() {
+        return Err(AppError::msg("Lirik kosong."));
+    }
+    let author = schedule_text(data, record + 0x133, 51);
+    let copyright = schedule_text(data, record + 0x166, 51);
+    let song_number = schedule_text(data, record + 0x582, 12);
+    let notes = schedule_text(data, record + 0x483, 255);
+    let song = SongInput {
+        title: title.to_owned(),
+        alt_title: None,
+        author: (!author.is_empty()).then_some(author),
+        copyright: (!copyright.is_empty()).then_some(copyright),
+        ccli_license: None,
+        ccli_song_no: None,
+        song_number: (!song_number.is_empty()).then_some(song_number),
+        notes: (!notes.is_empty()).then_some(notes),
+        style: TextStyleOverride::default(),
+        favorite: false,
+        slides,
+    };
+    crate::songs::validate_input(&song)?;
+    Ok(song)
+}
+
 /// Reads only song items from an EasyWorship 2009 v5 schedule. The record
 /// offsets below were recovered from the shipped reader (FUN_007ae870) and
 /// verified against application-created samples; the file is never modified.
@@ -1229,7 +1289,7 @@ pub fn read_schedule(source: &str) -> AppResult<EasyWorshipSchedule> {
         .to_string();
     let mut songs = Vec::new();
     let mut warnings = Vec::new();
-    let mut skipped_items = 0usize;
+    let mut items = Vec::with_capacity(count);
     for index in 0..count {
         let record = EWS_HEADER_BYTES + index * record_size;
         let fallback = format!("Item {}", index + 1);
@@ -1249,8 +1309,8 @@ pub fn read_schedule(source: &str) -> AppResult<EasyWorshipSchedule> {
                 3
             };
         }
-        if raw_type != 1 {
-            skipped_items += 1;
+        let status = if raw_type != 1 {
+            let kind = schedule_type_label(raw_type);
             push_warning(
                 &mut warnings,
                 format!(
@@ -1258,80 +1318,40 @@ pub fn read_schedule(source: &str) -> AppResult<EasyWorshipSchedule> {
                     index + 1,
                     item_title,
                     raw_type - 1,
-                    schedule_type_label(raw_type)
+                    kind
                 ),
             );
-            continue;
-        }
-        let blob_offset =
-            u32::from_le_bytes(data[record + 0x320..record + 0x324].try_into().unwrap()) as usize;
-        if blob_offset < table_end || blob_offset.saturating_add(4) > data.len() {
-            skipped_items += 1;
-            push_warning(
-                &mut warnings,
-                format!("Lagu \"{item_title}\": offset lirik tidak valid dan dilewati."),
-            );
-            continue;
-        }
-        let blob_len =
-            u32::from_le_bytes(data[blob_offset..blob_offset + 4].try_into().unwrap()) as usize;
-        if blob_len == 0
-            || blob_len > MAX_SCHEDULE_RTF_BYTES
-            || blob_offset.saturating_add(4 + blob_len) > data.len()
-        {
-            skipped_items += 1;
-            push_warning(
-                &mut warnings,
-                format!("Lagu \"{item_title}\": panjang lirik tidak valid dan dilewati."),
-            );
-            continue;
-        }
-        let raw = schedule_decompress(
-            &data[blob_offset + 4..blob_offset + 4 + blob_len],
-            &format!("Lirik \"{item_title}\""),
-        )?;
-        let slides = slides_from_rtf(&raw);
-        if slides.is_empty() {
-            skipped_items += 1;
-            push_warning(
-                &mut warnings,
-                format!("Lagu \"{item_title}\": lirik kosong dan dilewati."),
-            );
-            continue;
-        }
-        let author = schedule_text(&data, record + 0x133, 51);
-        let copyright = schedule_text(&data, record + 0x166, 51);
-        let song_number = schedule_text(&data, record + 0x582, 12);
-        let notes = schedule_text(&data, record + 0x483, 255);
-        let song = SongInput {
-            title: item_title.clone(),
-            alt_title: None,
-            author: (!author.is_empty()).then_some(author),
-            copyright: (!copyright.is_empty()).then_some(copyright),
-            ccli_license: None,
-            ccli_song_no: None,
-            song_number: (!song_number.is_empty()).then_some(song_number),
-            notes: (!notes.is_empty()).then_some(notes),
-            style: TextStyleOverride::default(),
-            favorite: false,
-            slides,
+            EasyWorshipScheduleStatus::Unsupported { kind }
+        } else {
+            match read_schedule_song(&data, record, table_end, &item_title) {
+                Ok(song) => {
+                    let slides = song.slides.len();
+                    songs.push(song);
+                    EasyWorshipScheduleStatus::Song { slides }
+                }
+                Err(error) => {
+                    let reason = error.to_string();
+                    push_warning(
+                        &mut warnings,
+                        format!("Item {} \"{item_title}\" dilewati: {reason}", index + 1),
+                    );
+                    EasyWorshipScheduleStatus::Unreadable { reason }
+                }
+            }
         };
-        if let Err(error) = crate::songs::validate_input(&song) {
-            skipped_items += 1;
-            push_warning(
-                &mut warnings,
-                format!("Lagu \"{item_title}\" tidak valid: {error}"),
-            );
-            continue;
-        }
-        songs.push(song);
+        items.push(EasyWorshipScheduleRow {
+            position: index + 1,
+            title: item_title,
+            status,
+        });
     }
 
     Ok(EasyWorshipSchedule {
         title,
+        skipped_items: items.len() - songs.len(),
         songs,
-        skipped_items,
         warnings,
+        items,
     })
 }
 
@@ -1711,6 +1731,93 @@ Original fixture chorus\par
             .warnings
             .iter()
             .any(|warning| warning.contains("PowerPoint")));
+    }
+
+    #[test]
+    fn classifies_ews_rows_and_continues_after_damaged_lyrics() {
+        let dir = TempDir::new().unwrap();
+        let mut data = build_ews(&[
+            (1, "Opening", "", "", Some(FIXTURE_RTF)),
+            (2, "Synthetic reference", "", "", None),
+            (4, "Synthetic media", "", "demo.mp4", None),
+            (1, "Damaged lyric", "", "", Some(FIXTURE_RTF)),
+            (1, "Closing", "", "", Some(FIXTURE_RTF)),
+        ]);
+        let damaged_record = EWS_HEADER_BYTES + 3 * EWS_RECORD_SIZE;
+        let offset = u32::from_le_bytes(
+            data[damaged_record + 0x320..damaged_record + 0x324]
+                .try_into()
+                .unwrap(),
+        ) as usize;
+        // Invalidate the ZLIB header without shifting the next lyric record.
+        data[offset + 4..offset + 6].fill(0xff);
+        let path = write_fixture(&dir, "Synthetic.ews", &data);
+        let preview = read_schedule(path.to_str().unwrap()).unwrap();
+
+        assert_eq!(
+            preview
+                .songs
+                .iter()
+                .map(|song| song.title.as_str())
+                .collect::<Vec<_>>(),
+            ["Opening", "Closing"]
+        );
+        assert_eq!(preview.skipped_items, 3);
+        assert_eq!(
+            preview
+                .items
+                .iter()
+                .map(|item| (item.position, item.title.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (1, "Opening"),
+                (2, "Synthetic reference"),
+                (3, "Synthetic media"),
+                (4, "Damaged lyric"),
+                (5, "Closing"),
+            ]
+        );
+        assert_eq!(
+            preview.items[0].status,
+            EasyWorshipScheduleStatus::Song { slides: 2 }
+        );
+        assert_eq!(
+            preview.items[1].status,
+            EasyWorshipScheduleStatus::Unsupported { kind: "Alkitab" }
+        );
+        assert_eq!(
+            preview.items[2].status,
+            EasyWorshipScheduleStatus::Unsupported { kind: "Media" }
+        );
+        assert!(matches!(
+            &preview.items[3].status,
+            EasyWorshipScheduleStatus::Unreadable { reason }
+                if reason.contains("tidak dapat didekompresi")
+        ));
+        assert_eq!(
+            preview.items[4].status,
+            EasyWorshipScheduleStatus::Song { slides: 2 }
+        );
+        assert_eq!(fs::read(path).unwrap(), data);
+    }
+
+    #[test]
+    fn includes_rows_beyond_the_ews_warning_log_limit() {
+        let dir = TempDir::new().unwrap();
+        let data = build_ews(&vec![
+            (2, "Synthetic reference", "", "", None);
+            MAX_WARNINGS + 8
+        ]);
+        let path = write_fixture(&dir, "Long Schedule.ews", &data);
+        let preview = read_schedule(path.to_str().unwrap()).unwrap();
+        assert_eq!(preview.skipped_items, MAX_WARNINGS + 8);
+        assert_eq!(preview.items.last().unwrap().position, MAX_WARNINGS + 8);
+        assert!(preview.songs.is_empty());
+        assert_eq!(preview.warnings.len(), MAX_WARNINGS + 1);
+        assert_eq!(
+            preview.warnings.last().unwrap(),
+            "Peringatan lain disembunyikan."
+        );
     }
 
     #[test]

@@ -7,7 +7,7 @@ use eframe::egui::{
     self, Align, Button, Color32, ComboBox, Frame, Margin, RichText, ScrollArea, Stroke, TextEdit,
     Ui,
 };
-use worship_core::models::{TextAlign, TextStyle, TextVAlign, FONT_FAMILIES};
+use worship_core::models::{MonitorInfo, TextAlign, TextStyle, TextVAlign, FONT_FAMILIES};
 use worship_core::service::WorshipService;
 
 pub fn show(app: &mut NativeApp, ctx: &egui::Context) {
@@ -96,8 +96,8 @@ pub fn show(app: &mut NativeApp, ctx: &egui::Context) {
         Dialog::Settings(draft) => {
             close = settings_dialog(app, ctx, draft);
         }
-        Dialog::Check(report) => {
-            close = check_dialog(app, ctx, report);
+        Dialog::Check { report, screens } => {
+            close = check_dialog(app, ctx, report, screens);
         }
         Dialog::About => {
             close = about_dialog(app, ctx);
@@ -995,10 +995,194 @@ fn color_field(ui: &mut Ui, value: &mut String) {
     );
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum ScreenRoute {
+    Unknown,
+    SingleDisplay,
+    Missing,
+    DiffersFromSetting,
+    Primary,
+    SharesAudience,
+    Detected(String),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct ScreenCheck {
+    audience: ScreenRoute,
+    stage: Option<ScreenRoute>,
+}
+
+impl ScreenCheck {
+    pub fn capture(app: &NativeApp) -> Self {
+        let fresh = platform::list_monitors().unwrap_or_default();
+        let audience = app.monitor_for_key(app.audience_monitor.as_deref());
+        let stage = app.monitor_for_key(app.stage_monitor.as_deref());
+        check_screens(
+            &fresh,
+            audience.map(|m| m.key.as_str()),
+            stage.map(|m| m.key.as_str()),
+            app.settings.audience_monitor.as_deref(),
+            app.settings.stage_monitor.as_deref(),
+            app.stage_open,
+        )
+    }
+
+    fn show(&self, ui: &mut Ui, p: &theme::Palette) {
+        ui.add_space(8.0);
+        Frame::NONE
+            .fill(p.panel_alt)
+            .stroke(Stroke::new(1.0, p.border_soft))
+            .corner_radius(4.0)
+            .inner_margin(Margin::symmetric(9, 7))
+            .show(ui, |ui| {
+                ui.label(RichText::new("Tujuan layar").strong().color(p.text));
+                self.audience.show(ui, p, "Audiens");
+                if let Some(stage) = &self.stage {
+                    stage.show(ui, p, "Panggung");
+                }
+                ui.label(
+                    RichText::new("Pemeriksaan ini tidak membuka layar atau mengubah Live. Pastikan posisi layar fisik sebelum ibadah.")
+                        .small()
+                        .color(p.muted),
+                );
+            });
+        ui.add_space(6.0);
+    }
+}
+
+impl ScreenRoute {
+    fn show(&self, ui: &mut Ui, p: &theme::Palette, label: &str) {
+        let (detail, color) = match self {
+            Self::Unknown => ("Layar belum bisa dideteksi. Periksa pengaturan layar Windows.", p.warning),
+            Self::SingleDisplay => ("Windows mendeteksi satu layar. Sambungkan proyektor dan pilih Perluas (Extend) jika butuh layar terpisah.", p.warning),
+            Self::Missing => ("Tujuan saat ini tidak terdeteksi. Periksa sambungan dan pengaturan monitor.", p.warning),
+            Self::DiffersFromSetting => ("Tujuan saat ini berbeda dari monitor di pengaturan. Pastikan tujuan sebelum tayang.", p.warning),
+            Self::Primary => ("Tujuan saat ini adalah layar utama. Pastikan itu memang layar audiens.", p.warning),
+            Self::SharesAudience => ("Tujuannya sama dengan layar audiens. Jangan gunakan layar ini untuk catatan panggung.", p.warning),
+            Self::Detected(name) => (name.as_str(), p.text),
+        };
+        ui.label(
+            RichText::new(format!("{label}: {detail}"))
+                .small()
+                .color(color),
+        );
+    }
+}
+
+fn check_screens(
+    fresh: &[MonitorInfo],
+    actual_audience: Option<&str>,
+    actual_stage: Option<&str>,
+    configured_audience: Option<&str>,
+    configured_stage: Option<&str>,
+    stage_open: bool,
+) -> ScreenCheck {
+    let find = |key: Option<&str>| fresh.iter().find(|m| Some(m.key.as_str()) == key);
+    let audience = match find(actual_audience) {
+        _ if fresh.is_empty() => ScreenRoute::Unknown,
+        _ if fresh.len() == 1 => ScreenRoute::SingleDisplay,
+        None => ScreenRoute::Missing,
+        Some(_) if configured_audience.is_some() && configured_audience != actual_audience => {
+            ScreenRoute::DiffersFromSetting
+        }
+        Some(m) if m.is_primary => ScreenRoute::Primary,
+        Some(m) => ScreenRoute::Detected(m.name.clone()),
+    };
+    let stage = (stage_open || configured_stage.is_some()).then(|| match find(actual_stage) {
+        _ if fresh.is_empty() => ScreenRoute::Unknown,
+        None => ScreenRoute::Missing,
+        Some(_) if actual_stage == actual_audience => ScreenRoute::SharesAudience,
+        Some(_) if configured_stage.is_some() && configured_stage != actual_stage => {
+            ScreenRoute::DiffersFromSetting
+        }
+        Some(m) => ScreenRoute::Detected(m.name.clone()),
+    });
+    ScreenCheck { audience, stage }
+}
+
+#[cfg(test)]
+mod screen_checks {
+    use super::*;
+
+    fn monitor(key: &str, is_primary: bool) -> MonitorInfo {
+        MonitorInfo {
+            key: key.to_owned(),
+            name: key.to_owned(),
+            width: 1280,
+            height: 720,
+            x: 0,
+            y: 0,
+            scale_factor: 1.0,
+            is_primary,
+        }
+    }
+
+    #[test]
+    fn audience_route_uses_current_detection_and_does_not_guess_a_replacement() {
+        use ScreenRoute::*;
+        let fresh = [monitor("A", true), monitor("B", false), monitor("C", false)];
+        let (a, b, c) = (Some("A"), Some("B"), Some("C"));
+        assert_eq!(check_screens(&[], b, c, b, c, false).audience, Unknown);
+        assert_eq!(
+            check_screens(&fresh[..1], a, a, None, None, false).audience,
+            SingleDisplay
+        );
+        assert_eq!(
+            check_screens(&fresh[..2], c, a, c, a, false).audience,
+            Missing
+        );
+        assert_eq!(
+            check_screens(&fresh, b, c, c, c, false).audience,
+            DiffersFromSetting
+        );
+        assert_eq!(check_screens(&fresh, a, c, a, c, true).audience, Primary);
+        assert_eq!(
+            check_screens(&fresh, b, c, b, c, true).audience,
+            Detected("B".into())
+        );
+    }
+
+    #[test]
+    fn stage_warning_is_independent_of_audience_status() {
+        use ScreenRoute::*;
+        let fresh = [monitor("A", true), monitor("B", false), monitor("C", false)];
+        let (a, b, c) = (Some("A"), Some("B"), Some("C"));
+        assert_eq!(
+            check_screens(&fresh, b, b, b, b, false).stage,
+            Some(SharesAudience)
+        );
+        assert_eq!(
+            check_screens(&fresh, b, b, None, None, true).stage,
+            Some(SharesAudience)
+        );
+        assert_eq!(
+            check_screens(&fresh[..2], b, c, None, None, true).stage,
+            Some(Missing)
+        );
+        assert_eq!(
+            check_screens(&fresh, b, a, b, c, true).stage,
+            Some(DiffersFromSetting)
+        );
+        assert_eq!(
+            check_screens(&fresh, b, c, b, c, true).stage,
+            Some(Detected("C".into()))
+        );
+        assert_eq!(
+            check_screens(&fresh[..2], b, a, None, None, false).stage,
+            None
+        );
+        assert_eq!(
+            check_screens(&[], b, a, None, None, true).stage,
+            Some(Unknown)
+        );
+    }
+}
+
 fn check_dialog(
     app: &mut NativeApp,
     ctx: &egui::Context,
     report: &mut worship_core::models::ScheduleCheckReport,
+    screens: &ScreenCheck,
 ) -> bool {
     let mut close = false;
     let p = app.theme.operator;
@@ -1023,6 +1207,7 @@ fn check_dialog(
                 .small()
                 .color(p.muted),
             );
+            screens.show(ui, &p);
             let has_missing = report
                 .issues
                 .iter()

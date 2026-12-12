@@ -10,8 +10,8 @@ Use [ubiquitous_language.md](ubiquitous_language.md) as the source of truth for 
 
 Non-negotiable product rules:
 
-1. **Native only.** The UI must run in-process using Rust + egui/eframe + wgpu. Do not reintroduce WebView2, Tauri, HTML, React, Vite, JavaScript UI, or a browser-based renderer.
-2. **No cloud by default.** No telemetry, analytics, remote APIs, API keys, accounts, cookies, or network calls. Media and lyrics are user-supplied; bundled Bible packages are imported locally under their own documented licenses.
+1. **Native only.** The UI must run in-process using Rust + egui/eframe + wgpu. Do not reintroduce WebView2, Tauri, HTML, React, Vite, JavaScript UI, or a browser-based renderer in the desktop app. The optional, separately served Mobile Hotspot companion is a phone browser client, never the desktop UI or projector renderer.
+2. **No cloud by default.** No telemetry, analytics, cloud APIs, API keys, accounts, or cookies. The explicitly enabled Mobile Hotspot companion may serve the phone screen on the Windows Mobile Hotspot adapter only; no listener or network traffic by default. Media and lyrics are user-supplied; bundled Bible packages are imported locally under their own documented licenses.
 3. **No unlicensed content.** Do not add EasyWorship code/assets, commercial lyrics, or media you cannot license. Third-party Bible data may be bundled only when its license is explicit and documented: AYT is non-commercial with attribution (see `bibles/LICENSE-AYT.txt`), WEB is public domain. Sample content must be original or public domain and documented.
 4. **No license/DRM circumvention.** EasyWorship analysis is read-only interoperability. Never inspect or bypass activation, licensing, DRM, or update enforcement.
 5. **Preview/Live/Schedule independence is sacred.** Preparing an item must never mutate what is on air. Go Live is an explicit command.
