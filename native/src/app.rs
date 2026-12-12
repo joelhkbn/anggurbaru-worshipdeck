@@ -440,7 +440,10 @@ pub enum Dialog {
     BibleAttribution,
     BibleCompare,
     Settings(Box<SettingsDraft>),
-    Check(ScheduleCheckReport),
+    Check {
+        report: ScheduleCheckReport,
+        screens: crate::dialogs::ScreenCheck,
+    },
     About,
     Shortcuts,
     Guide {
@@ -2255,7 +2258,12 @@ impl NativeApp {
                 AppAction::CheckSchedule => {
                     if let (Some(id), Some(service)) = (self.schedule_id(), self.service()) {
                         match service.check_schedule(&id) {
-                            Ok(report) => self.dialog = Dialog::Check(report),
+                            Ok(report) => {
+                                self.dialog = Dialog::Check {
+                                    report,
+                                    screens: crate::dialogs::ScreenCheck::capture(self),
+                                };
+                            }
                             Err(error) => self.error(error),
                         }
                     } else {
