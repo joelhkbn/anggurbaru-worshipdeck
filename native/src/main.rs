@@ -6,6 +6,8 @@ mod dialogs;
 mod dialogs_extra;
 mod hints;
 mod media;
+mod hotspot;
+mod mobile_remote;
 mod outputs;
 mod platform;
 mod render;

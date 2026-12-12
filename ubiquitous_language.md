@@ -32,3 +32,5 @@
 | Penanda bagian lagu | Warna label Verse, Chorus, Bridge, dan bagian lain untuk membantu operator menemukan slide. |
 | Cadangan otomatis | Salinan Pustaka harian di latar belakang setelah jendela dibuka. Pekerjaan dijeda selama Live dan dilanjutkan setelah Stop Live. |
 | Panduan | Bantuan offline berisi langkah cepat dan topik penggunaan dari persiapan sampai selesai ibadah. |
+
+| Remote HP | Kontrol slide pada item yang sudah Live melalui Mobile Hotspot Windows. Operator mengaktifkan izin di laptop; sesi Monitor hanya bisa melihat. |

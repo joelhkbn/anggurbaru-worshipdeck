@@ -22,6 +22,9 @@ Anggur Baru Worship Deck menampilkan lirik, ayat, gambar dan video saat ibadah. 
 4. Tekan **F6** atau klik indikator **LIVE** untuk berhenti. Periksa status Audiens dan Panggung sebelum meninggalkan komputer.
 
 
+## Remote HP (build pengembangan)
+
+Remote browser lokal untuk Android/iPhone. Laptop menjalankan Mobile Hotspot Windows dan tetap menjadi sumber tayangan. Sesi Monitor hanya bisa melihat; sesi operator perlu izin dari laptop untuk maju/mundur dalam item Live. Default mati. Lihat [Panduan operator](docs/PANDUAN.md#remote-hp-lewat-mobile-hotspot). Fitur ini belum ada pada unduhan rilis 1.0.0.
 ## Fitur
 
 - **Schedule** — tambah lagu, ayat, media, blank, logo; urut ulang, duplikat, hapus dengan konfirmasi, catatan panggung, latar/audio per item, reset latar otomatis. Klik item untuk memuat ke Preview; klik ganda untuk Go Live.

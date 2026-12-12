@@ -145,6 +145,13 @@ Alert adalah pesan singkat yang bisa ditampilkan selama ibadah. Klik Alert, keti
 
 Simpan & tampilkan juga menyimpan pesan untuk digunakan lagi. Bila ada antrean, gunakan Berikutnya untuk beralih. Klik Sembunyikan atau Sembunyikan panggung sesuai tujuan. Jangan masukkan informasi pribadi dalam pesan yang dapat dilihat jemaat.
 
+## Remote HP lewat Mobile Hotspot
+
+1. Di laptop, buka Pengaturan Windows → Jaringan & internet → Mobile Hotspot. Nyalakan hotspot Wi-Fi dengan kata sandi. Hubungkan HP ke nama hotspot laptop, bukan ke Wi-Fi umum. Aplikasi tidak menyalakan hotspot atau mengubah firewall Windows.
+2. Di Worship Deck, pilih Alat → Remote HP (Mobile Hotspot) → Mulai server hotspot. Jika tidak ada adaptor hotspot yang dikenali, server tetap mati. Tidak ada mode server internet atau Wi-Fi biasa.
+3. Pindai QR Monitor agar tim melihat judul serta slide sekarang dan berikutnya. Untuk operator, pindai QR Remote dan centang izin kontrol di laptop. HP hanya bisa maju/mundur pada item yang sudah Live ketika mode output Normal. F5/Go Live, F6/Stop Live, dan pemilihan item tetap di laptop.
+4. Jika koneksi HP putus, tayangan laptop tetap berjalan. Jika hotspot berhenti, nyalakan kembali, mulai server lagi, dan pindai QR baru. Matikan server untuk mencabut kedua tautan sesi.
+5. Uji sebelum ibadah. Ini halaman browser lokal untuk Android/iPhone, bukan aplikasi HTTPS yang bisa dipasang sebagai PWA penuh. Jangan bagikan QR operator dan jangan menggunakannya di jaringan publik. Tidak ada akses dari internet, akun, atau pengiriman ke server eksternal.
 ## Menata ruang kerja
 
 Gunakan tombol tampilan di atas daftar slide. Preview dan Live memiliki pilihan terpisah. Grid menampilkan kartu, Full menampilkan teks lengkap dan Summary memuat satu baris setiap slide. Coba Full di Preview dan Grid di Live.

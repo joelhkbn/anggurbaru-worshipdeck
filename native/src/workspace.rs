@@ -615,7 +615,12 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
                     .color(p.faint),
             );
         });
-        ui.menu_button("Alat", |ui| {
+        let tools_name = if app.mobile_remote.running() { "Alat · Remote aktif" } else { "Alat" };
+        ui.menu_button(tools_name, |ui| {
+            if ui.button("Remote HP (Mobile Hotspot)").clicked() {
+                app.mobile_remote.open = true;
+                ui.close();
+            }
             if ui.button("Pengaturan…").clicked() {
                 open_settings(app);
                 ui.close();
