@@ -4,18 +4,30 @@
 
 [Unduh untuk Windows 10/11 x64](https://github.com/joelhkbn/anggurbaru-worshipdeck/releases/tag/v1.0.0). Gunakan setup.exe untuk instalasi atau ekstrak seluruh ZIP portable. Paket Alkitab AYT disertakan sesuai ketentuan nonkomersial dan atribusi di folder bibles.
 
-Aplikasi presentasi ibadah **native Windows** untuk operator tunggal. Schedule, Preview, Live, output audiens, dan monitor panggung berjalan sebagai aplikasi Rust native (egui + wgpu + Media Foundation + WASAPI) — **bukan** WebView2, Tauri, Electron, atau aplikasi browser.
+## Unduhan Windows x64
 
-Tampilan mengikuti alur EasyWorship 2009: Jadwal + Pustaka di kiri, daftar slide di atas kanvas Preview besar di tengah, serta Live dengan tab Monitor/Latar di bawahnya.
+| Pilihan | Kapan digunakan |
+|---|---|
+| [Installer v1.0.0](https://github.com/joelhkbn/anggurbaru-worshipdeck/releases/download/v1.0.0/Anggur-Baru-Worship-Deck_1.0.0_x64-setup.exe) | Untuk komputer operator. Setelah instalasi, buka lewat menu Mulai. |
+| [ZIP portable](https://github.com/joelhkbn/anggurbaru-worshipdeck/releases/download/v1.0.0/Anggur-Baru-Worship-Deck_1.0.0_x64-portable.zip) | Ekstrak semua berkas lalu buka Anggur Baru Worship Deck.exe. Pustaka disimpan di komputer. |
+| [SHA-256](https://github.com/joelhkbn/anggurbaru-worshipdeck/releases/download/v1.0.0/CHECKSUMS.txt) | Untuk memeriksa integritas unduhan. Paket belum ditandatangani secara digital. |
 
-![Workspace native](docs/screenshots/native-control.png)
+Anggur Baru Worship Deck menampilkan lirik, ayat, gambar dan video saat ibadah. Aplikasi bekerja tanpa internet. Bila pernah memakai build uji 2.0.0, ekspor pustaka lebih dulu. Rilis v1.0.0 memakai folder data yang sama.
+
+## Menayangkan materi pertama
+
+1. Sebelum menyambungkan proyektor, buka **Bantuan → Panduan → Latihan dua slide**.
+2. Di kiri, pilih **Lagu**, **Alkitab** atau **Media**. Klik satu materi untuk menyiapkannya di **Preview** di tengah. Menambah ke Jadwal bersifat opsional.
+3. Klik **Go Live** atau tekan **F5**. Pilih slide berikutnya di panel **Live** kanan. Saat menyiapkan materi lain di Preview, tayangan tetap berjalan.
+4. Tekan **F6** atau klik indikator **LIVE** untuk berhenti. Periksa status Audiens dan Panggung sebelum meninggalkan komputer.
+
 
 ## Fitur
 
 - **Schedule** — tambah lagu, ayat, media, blank, logo; urut ulang, duplikat, hapus dengan konfirmasi, catatan panggung, latar/audio per item, reset latar otomatis. Klik item untuk memuat ke Preview; klik ganda untuk Go Live.
-- **Preview** — daftar slide berlabel bagian di atas, kanvas slide aktif besar di bawah; klik baris untuk pindah slide, chip bagian untuk lompat.
+- **Preview dan Live** — pilih Grid, Full atau Summary secara terpisah. Membuka Jadwal lain saat Live membiarkan tayangan lama berjalan sampai Go Live berikutnya.
 - **Live** — Go Live eksplisit, navigasi item/slide, lompat bagian (Verse/Chorus/Bridge/Tag/Intro/Ending/Pre-chorus), transport media/audio, Black, Clear, Logo, Stop.
-- **Browser Media/Latar** — grid thumbnail di bawah Live; klik ganda media untuk menambah ke jadwal, pilih latar lalu VJ/Global; impor dan hapus dari panel yang sama.
+- **Pustaka dan Latar** — Media berada di kiri bersama Lagu dan Alkitab. Gunakan **+ Jadwal** untuk menambahkannya ke Jadwal. Tab Latar di bawah Live mengatur latar teks.
 - **Output audiens** — jendela native borderless pada monitor pilihan, fullscreen atau jendela, aspect 16:9/4:3/auto, safe margin, transition cut/fade. Fullscreen memakai ukuran monitor dalam points-per-pixel egui dan dinaikkan di atas taskbar Windows; jendela dapat dipindah ke mode biasa tanpa menutup output.
 - **Monitor panggung** — sekarang/berikutnya, jam, catatan pribadi, alert khusus panggung; catatan tidak pernah dikirim ke output audiens.
 - **Lagu** — editor lagu native, metadata, CCLI, favorit, parser lirik `[Verse 1]`, `[Chorus]`, `[Bridge]`, style per lagu, pemeliharaan style slide lama.
@@ -52,7 +64,7 @@ Tampilan mengikuti alur EasyWorship 2009: Jadwal + Pustaka di kiri, daftar slide
 - Decoder video/audio mengikuti Media Foundation Windows. Untuk MP4 gunakan H.264/AAC; audio MP3/WAV didukung.
 - Build dari sumber: Rust stable MSVC, Windows SDK, koneksi crates.io untuk dependensi.
 
-## Menjalankan
+## Menjalankan dari kode sumber
 
 Debug:
 
@@ -67,7 +79,7 @@ cargo build --release --locked -p worship-deck-native
 .\target\release\worship-deck-native.exe
 ```
 
-Atau gunakan installer di `installer/Anggur-Baru-Worship-Deck_1.0.0_x64-setup.exe`.
+Untuk membuat installer dan ZIP setelah build rilis, jalankan `.\tools\package.ps1 -MakeNSIS "C:\lokasi\NSIS\makensis.exe"` dari akar proyek.
 
 ## Alur kerja singkat
 
@@ -136,20 +148,13 @@ Pilih **Jadwal → Impor jadwal EasyWorship (.ews)…**, pilih berkas, lalu setu
 - Engine otoritatif memisahkan Preview dan Live; UI hanya membaca snapshot dan mengirim command lewat service.
 - Detail aturan engineering ada di [`AGENTS.md`](AGENTS.md).
 
-## Verifikasi
+## Verifikasi v1.0.0
 
-- Tes core: 95 lulus, 0 gagal, 6 diabaikan.
-- Tes native: 3 lulus (aspect/letterbox, konversi timestamp 100-ns, geometri output jendela/fullscreen memakai points-per-pixel egui), 1 tes decode media nyata (dijalankan eksplisit dan lulus).
-- Parsing `.ews` diuji terhadap jadwal buatan EasyWorship 2009 (2 lagu/9 slide, 0 peringatan) dan fixture sintetis (record, blob zlib, tipe tidak didukung, berkas terpotong).
-- Parsing `.ewb` diuji read-only terhadap berkas publik ASV/KJV/RVA: 66 kitab / 31.102 ayat, 0 peringatan; RVA terbaca dengan bahasa "Spanish". Fixture sintetis menguji impor DB, pencarian alias Inggris, konfirmasi lisensi, dan header rusak.
-- `cargo fmt`, `cargo check`, `cargo test`, `cargo clippy` (0 warning), release build — lihat `BUILD_REPORT.md`.
-- Probe Media Foundation rilis: 226 frame dalam 8 detik untuk video 30 fps 12 detik (waktu nyata, bukan dipercepat); audio MP4/MP3/WAV ter-decode.
-- Regresi transisi/latar: video media diputar sekali dan berhenti di akhir; video latar global tetap berjalan melewati durasi klip (loop). Go Live lagu setelah video tidak lagi membawa video/transport media; latar global aktif dipakai dan override VJ dibersihkan.
-- Impor EasyWorship diuji read-only pada database pengguna: 223/223 record terbaca, 1.097 slide, 0 peringatan; impor sementara menghasilkan 149 lagu unik dan melewati 74 duplikat tanpa error.
-- Paket Alkitab diuji impor: AYT 66 kitab / 31.102 ayat; WEB 66 kitab / 31.098 ayat (5 ayat kosong pada sumber WEB dilewati). Perbandingan Yohanes 3:16 AYT + WEB ditampilkan di jendela dua kolom.
-- E2E native final: alur Preview/Live baru, browser Media/Latar, double-click media ke jadwal, Layar menu, panggung full/window, Esc menutup panggung dari kedua jendela, pemutaran video sesuai waktu nyata, dialog impor EasyWorship dengan fixture sintetis (2 lagu/4 slide), dan installer silent install/launch/uninstall.
-- E2E native `.ews`: impor `test2.ews` melalui dialog, jadwal 2 item/9 slide terbentuk, pustaka berisi 2 lagu publik. E2E native `.ewb`: impor ASV melalui dialog dengan metadata pengguna, lalu pencarian "Yohanes 3:16" menampilkan teks ASV. **Pratinjau** memuat ayat ke panel Preview dengan Go Live nonaktif; **+ Jadwal** menambahkan item "Yohanes 3:16" ke jadwal dan mengaktifkan Go Live.
-- Screenshot native: `docs/screenshots/native-control.png`, `native-live.png`, `native-audience.png`, `native-stage.png`, `native-settings.png`, `native-easyworship-import.png`, `native-preview-video-static.png`, `native-bible-compare.png`.
+- 141 tes reguler, 5 tes tambahan audio/video Windows dan 1 tes paket Alkitab lulus. Lima tes khusus sumber eksternal dan pembuatan ulang contoh dilewati.
+- Build rilis, pemeriksaan format, cargo check dan probe Media Foundation berhasil. Clippy selesai dengan tiga peringatan.
+- Pengujian native mencakup startup dengan cadangan otomatis 512 MiB dan pencarian Panduan offline. Instalasi pada komputer bersih dan pengujian proyektor fisik masih perlu dilakukan.
+- [Laporan build](BUILD_REPORT.md) mencatat hasil terbaru serta riwayat pengujian sebelumnya.
+
 
 ## Batasan yang disengaja
 
