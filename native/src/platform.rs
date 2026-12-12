@@ -150,6 +150,16 @@ pub fn reveal_in_explorer(path: &Path) -> AppResult<()> {
     Ok(())
 }
 
+pub fn pick_background_files() -> Option<Vec<PathBuf>> {
+    rfd::FileDialog::new()
+        .set_title("Impor latar")
+        .add_filter(
+            "Gambar dan video",
+            &["png", "jpg", "jpeg", "webp", "bmp", "mp4", "m4v", "mov"],
+        )
+        .pick_files()
+}
+
 pub fn pick_files(title: &str) -> Option<Vec<PathBuf>> {
     rfd::FileDialog::new()
         .set_title(title)

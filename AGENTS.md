@@ -1,4 +1,4 @@
-# AGENTS.md — Anggur Baru Worship Deck 2.0
+# AGENTS.md — Anggur Baru Worship Deck 1.0.0
 
 This file is the engineering contract for agents and contributors. It supersedes the old Tauri/React/WebView2 instructions. If code and this document disagree, fix the code or update this document deliberately; do not preserve obsolete browser architecture.
 
@@ -126,17 +126,20 @@ Testing rules:
 
 ## 5. Native UI conventions
 
-- Layout follows the EasyWorship 2009 flow: Schedule + Lagu/Alkitab left; Preview center with the slide list above and a large current-slide canvas below; Live right with the live canvas above and the Media/Latar browser below; menu/toolbar above; status bar below.
-- Media and Latar live only in the Live browser; do not duplicate them in the left library. Output toggles live in the Live header `Layar` menu (plus F7/F8); Esc closes the stage monitor from either the stage window or the control window.
+- Layout puts Jadwal and the Pustaka (Lagu, Alkitab, Media) on the left, Preview slide list and canvas in the center, and Daftar slide Live above the Monitor/Latar tabs on the right. Monitor Live is the default tab. The menu and toolbar sit above the workspace, with the status bar below.
+- Click a Media tile in the Pustaka to load it into Preview. Use + Jadwal to add the selection to the Jadwal. Latar stays in the Live panel. Output toggles live in the Live header `Layar` menu (plus F7/F8); Esc closes the stage monitor from either the stage window or the control window.
+- Media is the catalog of standalone presentation items. Impor latar registers images and videos as background assets, using the same file and asset ID. Database migration 2 classifies existing visual assets as backgrounds and preserves existing Schedule references.
 - Use `native/src/workspace.rs` for layout and `dialogs*.rs` for modal/window forms. Use service data; never fetch SQLite in UI code.
 - Workspace splitters (left/right columns, schedule/resources, preview list/canvas, live/browser) are resizable. `AppSettings::layout_locked` freezes them; `Alat → Atur ulang tata letak` resets via the layout epoch. Keep these invariants when adding panels; do not hardcode sizes that ignore the lock.
 - `AppSettings::ui_scale` is applied through `Context::set_zoom_factor`; default is 1.0 (100%). UI fonts and controls must remain legible at that scale, and must also tolerate 125–150% when the operator raises it; avoid layouts that require more than the default window width.
 - Every mutation goes through `AppAction`/`WorshipService`; direct field edits are allowed only for UI-only state (text buffers, filters, window toggles).
-- Bible search is real-time (debounced) and accepts a reference or keyword; the resource panel keeps the active chapter visible in a scrollable body while the search field and Pratinjau / + Jadwal / Salin actions stay in a fixed dock. Keyword hits are highlighted, the focus verse scrolls into view, and chapter/result navigation must not mutate the schedule. A resource preview is loaded without touching the schedule and is immediately Go-Live capable; double-click stages Preview then Live. Verse text must stay selectable, and **Salin** copies reference + verse text. Keep the eframe `clipboard` feature enabled in `native/Cargo.toml`; without it `Context::copy_text` never reaches the Windows clipboard.
+- Bible search is real-time (debounced) and accepts a reference or keyword; the resource panel keeps the active chapter visible in a scrollable body while the search field and Pratinjau / + Jadwal / Salin actions stay in a fixed dock. Keyword hits are highlighted, the focus verse scrolls into view, and chapter/result navigation must not mutate the schedule. A resource preview is loaded without touching the schedule and is immediately Go-Live capable; clicking a verse updates Preview. F5 sends it Live. Verse text must stay selectable, and **Salin** copies reference + verse text. Keep the eframe `clipboard` feature enabled in `native/Cargo.toml`; without it `Context::copy_text` never reaches the Windows clipboard.
 - Long titles must be truncated in headers/transport; do not let labels push controls offscreen.
 - Windows must be centered (`anchor`) for forms, resizable where content scrolls.
 - All user-facing strings are Indonesian; keep production/operator terms (Live, Preview, Schedule, Black, Clear, Logo, Go Live, Alert, VJ) consistent.
 - Colors/typography come from `Theme`/`Palette`; do not hardcode random colors. Stage output intentionally uses a dark high-contrast palette.
+- Use `Theme::operator` for controls and `Theme::palette` for output rendering. Keep the animated operator gradient out of audience and stage viewports.
+- Latar Live Mandiri uses the existing VJ actions and a background-only Live view with zero slides. Keep Preview independent and omit slide counters and navigation for this view.
 - Use native file dialogs (`rfd` through `platform.rs`) and native Explorer opening; no browser file inputs.
 
 ## 6. Rendering and output invariants
@@ -181,3 +184,9 @@ Before considering a change complete:
 - Fade/cut transitions only; EasyWorship's full transition families are not bundled.
 - No browser test framework; verification is Rust tests + Media Foundation probes + manual native E2E + screenshots.
 - Legacy Tauri app is archived, not maintained. Do not patch it or reintroduce WebView2.
+
+## Release v1.0.0
+
+- The public version is 1.0.0. The pre-release 2.0.0 label was internal. Preserve the existing APP_IDENTIFIER, data paths and schema.
+- Automatic backup runs only through WorshipService::poll_automatic_backup after the first UI frame. The worker opens its own SQLite connection. Live pauses at checkpoints and Stop Live resumes. Cancel before managed-file mutations or shutdown. Keep synchronous manual backup off the startup and periodic UI paths.
+- Help uses docs/PANDUAN.md and docs/CEPAT.md at compile time. Use unique level-two topic headings and plain text paragraphs. Rebuild before running tools/package.ps1.

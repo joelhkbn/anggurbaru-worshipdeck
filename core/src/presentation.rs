@@ -175,6 +175,9 @@ pub struct PresentedItem {
 
 impl PresentedItem {
     pub fn slide_count(&self) -> usize {
+        if self.item_type == "background" {
+            return 0;
+        }
         self.slides.len().max(1)
     }
 
@@ -188,6 +191,7 @@ struct PreviewEntry {
     item_id: String,
     slide_index: usize,
     presented: PresentedItem,
+    background_override: Option<ResolvedBackground>,
 }
 
 #[derive(Debug, Clone)]
@@ -196,8 +200,20 @@ struct LiveEntry {
     slide_index: usize,
     presented: PresentedItem,
     background_override: Option<ResolvedBackground>,
+    preview_background: Option<ResolvedBackground>,
+    carried_background: Option<ResolvedBackground>,
     playback: PlaybackState,
     audio_playback: PlaybackState,
+}
+
+impl LiveEntry {
+    fn effective_background(&self) -> Option<&ResolvedBackground> {
+        self.background_override
+            .as_ref()
+            .or(self.preview_background.as_ref())
+            .or(self.presented.background.as_ref())
+            .or(self.carried_background.as_ref())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -214,6 +230,15 @@ pub struct PreviewSlideSummary {
     pub tag_type: String,
     pub tag_label: String,
     pub preview: String,
+    #[serde(default)]
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveSlideSummary {
+    pub tag_label: String,
+    pub content: String,
 }
 
 /// Resource previews are ad-hoc items that are not stored in the schedule.
@@ -277,6 +302,9 @@ pub struct ControlSnapshot {
     pub preview: Option<PresentedView>,
     pub preview_slides: Vec<PreviewSlideSummary>,
     pub live: Option<PresentedView>,
+    /// In presentation order. The active index is `live.slide_index`.
+    #[serde(default)]
+    pub live_slides: Vec<LiveSlideSummary>,
     pub mode: OutputMode,
     pub transition: TransitionConfig,
     pub output_aspect: String,
@@ -316,6 +344,7 @@ pub struct PresentationEngine {
     stage_alert: Option<ActiveAlert>,
     stage_alert_queue: Vec<ActiveAlert>,
     global_background: ResolvedBackground,
+    clear_on_slide_change: bool,
     config: OutputConfig,
 }
 
@@ -338,6 +367,7 @@ impl PresentationEngine {
             stage_alert: None,
             stage_alert_queue: Vec::new(),
             global_background: ResolvedBackground::default(),
+            clear_on_slide_change: false,
             config: OutputConfig::default(),
         }
     }
@@ -363,6 +393,10 @@ impl PresentationEngine {
         self.bump();
     }
 
+    pub(crate) fn set_clear_on_slide_change(&mut self, enabled: bool) {
+        self.clear_on_slide_change = enabled;
+    }
+
     pub fn preview_item_id(&self) -> Option<&str> {
         self.preview.as_ref().map(|p| p.item_id.as_str())
     }
@@ -373,10 +407,16 @@ impl PresentationEngine {
 
     pub fn set_preview(&mut self, item_id: String, presented: PresentedItem, slide_index: usize) {
         let slide_index = slide_index.min(presented.slide_count().saturating_sub(1));
+        let background_override = self
+            .preview
+            .as_ref()
+            .filter(|entry| entry.item_id == item_id)
+            .and_then(|entry| entry.background_override.clone());
         self.preview = Some(PreviewEntry {
             item_id,
             slide_index,
             presented,
+            background_override,
         });
         self.bump();
     }
@@ -399,11 +439,27 @@ impl PresentationEngine {
         }
     }
 
+    pub fn set_preview_background(
+        &mut self,
+        background: Option<ResolvedBackground>,
+    ) -> Result<(), String> {
+        let preview = self
+            .preview
+            .as_mut()
+            .ok_or("Pilih item di Preview terlebih dahulu.")?;
+        preview.background_override = background;
+        self.bump();
+        Ok(())
+    }
+
     pub fn go_live(&mut self) -> Result<String, String> {
         let Some(preview) = self.preview.clone() else {
             return Err("Pilih item di Preview sebelum menekan Go Live.".into());
         };
         self.install_live(preview.item_id, preview.presented, preview.slide_index);
+        if let Some(live) = &mut self.live {
+            live.preview_background = preview.background_override;
+        }
         Ok(self
             .live
             .as_ref()
@@ -437,11 +493,27 @@ impl PresentationEngine {
         } else {
             PlaybackState::default()
         };
+        // A foreground video or image obscures its background. Do not carry
+        // that hidden layer to the next song.
+        let carried_background = self
+            .live
+            .as_ref()
+            .filter(|live| {
+                !live
+                    .presented
+                    .media
+                    .as_ref()
+                    .is_some_and(|m| matches!(m.kind.as_str(), "video" | "image"))
+            })
+            .and_then(LiveEntry::effective_background)
+            .cloned();
         self.live = Some(LiveEntry {
             item_id,
             slide_index,
             presented,
             background_override: None,
+            preview_background: None,
+            carried_background,
             playback,
             audio_playback,
         });
@@ -520,40 +592,24 @@ impl PresentationEngine {
     }
 
     pub fn next_slide(&mut self) {
-        if let Some(live) = &mut self.live {
-            let max = live.presented.slide_count().saturating_sub(1);
-            if live.slide_index < max {
-                live.slide_index += 1;
-                self.bump();
-            }
+        if let Some(live) = &self.live {
+            self.jump_slide(live.slide_index.saturating_add(2));
         }
     }
 
     pub fn previous_slide(&mut self) {
-        if let Some(live) = &mut self.live {
-            if live.slide_index > 0 {
-                live.slide_index -= 1;
-                self.bump();
-            }
+        if let Some(live) = &self.live {
+            self.jump_slide(live.slide_index);
         }
     }
 
     pub fn first_slide(&mut self) {
-        if let Some(live) = &mut self.live {
-            if live.slide_index != 0 {
-                live.slide_index = 0;
-                self.bump();
-            }
-        }
+        self.jump_slide(1);
     }
 
     pub fn last_slide(&mut self) {
-        if let Some(live) = &mut self.live {
-            let last = live.presented.slide_count().saturating_sub(1);
-            if live.slide_index != last {
-                live.slide_index = last;
-                self.bump();
-            }
+        if let Some(live) = &self.live {
+            self.jump_slide(live.presented.slide_count());
         }
     }
 
@@ -563,6 +619,9 @@ impl PresentationEngine {
             let clamped = index.min(live.presented.slide_count().saturating_sub(1));
             if live.slide_index != clamped {
                 live.slide_index = clamped;
+                if self.clear_on_slide_change && self.mode == OutputMode::ClearText {
+                    self.mode = OutputMode::Normal;
+                }
                 self.bump();
             }
         }
@@ -594,12 +653,7 @@ impl PresentationEngine {
             .copied()
             .find(|index| *index > live.slide_index)
             .unwrap_or(matches[0]);
-        if live.slide_index != next {
-            if let Some(live) = &mut self.live {
-                live.slide_index = next;
-            }
-            self.bump();
-        }
+        self.jump_slide(next + 1);
         Ok(next)
     }
 
@@ -610,9 +664,26 @@ impl PresentationEngine {
         }
     }
 
+    /// Starts Latar Live Mandiri when no item is on air. Preview stays independent.
     pub fn set_vj_background(&mut self, background: ResolvedBackground) -> Result<(), String> {
         if self.live.is_none() {
-            return Err("VJ Mode membutuhkan item Live. Tekan Go Live terlebih dahulu.".into());
+            self.install_live(
+                "__resource_background__".into(),
+                PresentedItem {
+                    item_type: "background".into(),
+                    title: "Latar Live Mandiri".into(),
+                    slides: Vec::new(),
+                    show_labels: false,
+                    show_reference: false,
+                    media: None,
+                    background: None,
+                    audio: None,
+                    audio_volume: 0.0,
+                    audio_muted: true,
+                    audio_loop: false,
+                },
+                0,
+            );
         }
         if let Some(live) = &mut self.live {
             live.background_override = Some(background);
@@ -623,6 +694,10 @@ impl PresentationEngine {
 
     pub fn clear_vj_background(&mut self) {
         if let Some(live) = &mut self.live {
+            if live.presented.item_type == "background" {
+                self.clear_live();
+                return;
+            }
             if live.background_override.is_some() {
                 live.background_override = None;
                 self.bump();
@@ -832,7 +907,9 @@ impl PresentationEngine {
                 &p.item_id,
                 &p.presented,
                 p.slide_index,
-                &self.preview_background(&p.presented),
+                &p.background_override
+                    .clone()
+                    .unwrap_or_else(|| self.preview_background(&p.presented)),
                 PlaybackState::default(),
                 PlaybackState::default(),
             )
@@ -841,16 +918,12 @@ impl PresentationEngine {
 
     fn live_view(&self) -> Option<PresentedView> {
         self.live.as_ref().map(|l| {
-            let bg = l
-                .background_override
-                .clone()
-                .or_else(|| l.presented.background.clone())
-                .unwrap_or_else(|| self.global_background.clone());
+            let bg = l.effective_background().unwrap_or(&self.global_background);
             self.build_view(
                 &l.item_id,
                 &l.presented,
                 l.slide_index,
-                &bg,
+                bg,
                 l.playback.clone(),
                 l.audio_playback.clone(),
             )
@@ -938,10 +1011,20 @@ impl PresentationEngine {
                         tag_type: slide.tag_type.clone(),
                         tag_label: slide.tag_label.clone(),
                         preview: summarize_slide(&slide.content),
+                        content: slide.content.clone(),
                     })
                     .collect()
             })
             .unwrap_or_default();
+        let live_slides = self
+            .live
+            .iter()
+            .flat_map(|entry| &entry.presented.slides)
+            .map(|slide| LiveSlideSummary {
+                tag_label: slide.tag_label.clone(),
+                content: slide.content.clone(),
+            })
+            .collect();
         ControlSnapshot {
             revision: self.revision,
             schedule_id: self.schedule_id.clone(),
@@ -949,6 +1032,7 @@ impl PresentationEngine {
             preview_slides,
             can_go_live: self.preview.is_some(),
             live,
+            live_slides,
             mode: self.mode,
             transition: self.config.transition.clone(),
             output_aspect: self.config.output_aspect.clone(),
@@ -1185,6 +1269,51 @@ mod tests {
     }
 
     #[test]
+    fn live_slide_list_tracks_exact_slide_independently_of_preview() {
+        let mut engine = PresentationEngine::new();
+        let song = presented(
+            vec![
+                slide_tagged("Baris pertama", "Verse 1", "verse"),
+                slide_tagged("Bagian ulangan", "Chorus", "chorus"),
+                slide_tagged("Bait kedua\nBaris berikutnya", "Verse 2", "verse"),
+            ],
+            None,
+        );
+        engine.set_preview("song".into(), song, 0);
+        let control = serde_json::to_value(engine.control_snapshot()).unwrap();
+        assert_eq!(control["liveSlides"], serde_json::json!([]));
+
+        engine.go_live().unwrap();
+        engine.set_preview("next".into(), song_item(), 1);
+        engine.jump_slide(3);
+
+        let control = engine.control_snapshot();
+        let serialized = serde_json::to_value(&control).unwrap();
+        assert_eq!(serialized["liveSlides"][0]["tagLabel"], "Verse 1");
+        assert_eq!(serialized["liveSlides"][1]["tagLabel"], "Chorus");
+        assert_eq!(serialized["liveSlides"][2]["tagLabel"], "Verse 2");
+        assert_eq!(
+            serialized["liveSlides"][2]["content"],
+            "Bait kedua\nBaris berikutnya"
+        );
+        assert_eq!(serialized["liveSlides"].as_array().unwrap().len(), 3);
+        assert_eq!(control.live.unwrap().slide_index, 2);
+        let preview = control.preview.unwrap();
+        assert_eq!(preview.item_id, "next");
+        assert_eq!(preview.slide_index, 1);
+        let audience = engine.audience_snapshot();
+        assert_eq!(audience.live.as_ref().unwrap().slide_index, 2);
+        assert!(serde_json::to_value(audience)
+            .unwrap()
+            .get("liveSlides")
+            .is_none());
+
+        engine.clear_live();
+        let control = serde_json::to_value(engine.control_snapshot()).unwrap();
+        assert_eq!(control["liveSlides"], serde_json::json!([]));
+    }
+
+    #[test]
     fn section_jump_cycles_live_and_keeps_preview_independent() {
         let mut engine = PresentationEngine::new();
         let item = presented(
@@ -1271,6 +1400,49 @@ mod tests {
         assert_eq!(
             after.live.as_ref().unwrap().title,
             before.live.as_ref().unwrap().title
+        );
+    }
+
+    #[test]
+    fn preview_background_is_temporary_and_follows_go_live() {
+        let mut engine = PresentationEngine::new();
+        engine.go_live_item("live".into(), song_item(), 0);
+        engine.set_preview("next".into(), song_item(), 1);
+        let before = engine.audience_snapshot().live.unwrap().background.color;
+        let mut background = engine.control_snapshot().preview.unwrap().background;
+        background.color = Some("#123456".into());
+        engine
+            .set_preview_background(Some(background.clone()))
+            .unwrap();
+        let snapshot = serde_json::to_value(engine.control_snapshot()).unwrap();
+        assert_eq!(snapshot["preview"]["background"]["color"], "#123456");
+        assert_eq!(
+            engine.audience_snapshot().live.unwrap().background.color,
+            before
+        );
+        engine.go_live().unwrap();
+        assert_eq!(
+            engine.audience_snapshot().live.unwrap().background.color,
+            background.color
+        );
+        engine
+            .set_vj_background(crate::backgrounds::default_color("#456789"))
+            .unwrap();
+        engine.clear_vj_background();
+        assert_eq!(
+            engine.audience_snapshot().live.unwrap().background.color,
+            background.color
+        );
+        engine.set_preview("later".into(), song_item(), 0);
+        assert_eq!(
+            engine.control_snapshot().preview.unwrap().background.color,
+            before
+        );
+        engine.set_preview_background(Some(background)).unwrap();
+        engine.set_preview_background(None).unwrap();
+        assert_eq!(
+            engine.control_snapshot().preview.unwrap().background.color,
+            before
         );
     }
 

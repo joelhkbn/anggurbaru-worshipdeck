@@ -1,6 +1,7 @@
 use crate::media::MediaFrame;
 use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions};
 use std::collections::HashMap;
+use std::sync::mpsc::{self, SyncSender};
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -15,6 +16,8 @@ pub struct ImageStore {
     pub custom_logo: Option<TextureHandle>,
     custom_logo_path: Option<String>,
     custom_logo_modified: Option<SystemTime>,
+    video_thumbnails: Option<SyncSender<(String, std::path::PathBuf)>>,
+    requested_thumbnails: std::collections::HashSet<std::path::PathBuf>,
 }
 
 impl ImageStore {
@@ -26,7 +29,65 @@ impl ImageStore {
             custom_logo: None,
             custom_logo_path: None,
             custom_logo_modified: None,
+            video_thumbnails: None,
+            requested_thumbnails: Default::default(),
         }
+    }
+
+    pub fn video_thumbnail(
+        &mut self,
+        ctx: &egui::Context,
+        directory: &std::path::Path,
+        asset: &worship_core::models::MediaAsset,
+    ) -> Option<TextureHandle> {
+        if let Some(path) = asset.thumbnail_path.as_deref() {
+            if let Some(texture) = self.texture(ctx, path) {
+                return Some(texture);
+            }
+        }
+        if asset.kind != "video" || asset.missing {
+            return None;
+        }
+        let key = asset
+            .sha256
+            .as_deref()
+            .filter(|hash| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+            .unwrap_or(&asset.id);
+        if key.is_empty() || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+            return None;
+        }
+        let target = directory.join(format!("poster-{key}.png"));
+        if self.requested_thumbnails.contains(&target) || target.is_file() {
+            return target
+                .to_str()
+                .filter(|_| target.is_file())
+                .and_then(|path| self.texture(ctx, path));
+        }
+        if self.video_thumbnails.is_none() {
+            let (sender, receiver) = mpsc::sync_channel::<(String, std::path::PathBuf)>(12);
+            let ctx = ctx.clone();
+            std::thread::Builder::new()
+                .name("video-thumbnail".into())
+                .spawn(move || {
+                    while let Ok((source, target)) = receiver.recv() {
+                        if let Err(error) = crate::media::write_video_thumbnail(&source, &target) {
+                            tracing::warn!("Thumbnail video gagal: {error}");
+                        }
+                        ctx.request_repaint();
+                    }
+                })
+                .ok()?;
+            self.video_thumbnails = Some(sender);
+        }
+        if self
+            .video_thumbnails
+            .as_ref()?
+            .try_send((asset.path.clone(), target.clone()))
+            .is_ok()
+        {
+            self.requested_thumbnails.insert(target);
+        }
+        None
     }
 
     pub fn texture(&mut self, ctx: &egui::Context, path: &str) -> Option<TextureHandle> {
@@ -104,7 +165,6 @@ fn cap_dimensions(image: image::DynamicImage, max: u32) -> image::DynamicImage {
 #[derive(Default)]
 pub struct VideoTexture {
     pub handle: Option<TextureHandle>,
-    pub frame: Option<Arc<MediaFrame>>,
     pub seq: u64,
 }
 
@@ -115,7 +175,8 @@ impl VideoTexture {
         }
         let frame = frame.expect("checked above");
         let size = [frame.width, frame.height];
-        let color = ColorImage::from_rgba_unmultiplied(size, &frame.rgba);
+        let pixels = Arc::unwrap_or_clone(frame).pixels;
+        let color = ColorImage::new(size, bytemuck::cast_vec(pixels));
         match &mut self.handle {
             Some(handle) => handle.set(color, TextureOptions::LINEAR),
             None => {
@@ -126,13 +187,11 @@ impl VideoTexture {
                 ))
             }
         }
-        self.frame = Some(frame);
         self.seq = seq;
     }
 
     pub fn clear(&mut self) {
         self.handle = None;
-        self.frame = None;
         self.seq = 0;
     }
 }

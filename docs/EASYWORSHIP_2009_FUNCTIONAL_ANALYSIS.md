@@ -25,7 +25,7 @@ Engine otoritatifnya adalah `worship_core::presentation::PresentationEngine`. Pr
 
 | Area | Fungsi EasyWorship | Implementasi native |
 |---|---|---|
-| Workspace | Schedule + katalog resource, Preview, Live tiga kolom | `native/src/workspace.rs`: Schedule + Lagu/Alkitab kiri; Preview (daftar slide di atas, kanvas besar di bawah) tengah; Live dengan browser Media/Latar di bawah kanan |
+| Workspace | Schedule + katalog resource, Preview, Live tiga kolom | `native/src/workspace.rs`: Jadwal + Pustaka (Lagu, Alkitab, Media) di kiri; Preview (daftar slide di atas, kanvas besar di bawah) tengah; Live dengan tab Monitor/Latar di bawah kanan |
 | Menu | File/Schedule/Songs/Scriptures/Media/Live/Tools/Help | Menu bar native datar + toolbar dengan kelompok kerja yang sama |
 | Schedule | Tambah lagu/ayat/media/blank/logo; urut ulang; duplikat; hapus; catatan; latar item; audio item; reset latar otomatis | Baris schedule, context menu, dialog pengaturan item, editor latar/audio |
 | Preview | Daftar slide berlabel bagian, pratinjau besar, navigasi, Go Live independen | Daftar slide vertikal di atas, kanvas slide aktif besar di bawah, `< Slide`/`Slide >`, Go Live di toolbar atas |
@@ -102,7 +102,7 @@ Observasi dilakukan pada EasyWorship 2009 terpasang (`C:\Program Files (x86)\Sof
 Temuan perilaku yang relevan:
 
 - **Penambahan jadwal.** Menu Schedule menyediakan `Add Song to Schedule`; jadwal harus dibuat dulu (`Schedule - UNTITLED`) sebelum item dapat ditambahkan. Klik ganda item jadwal mengirim item itu ke Live. Preview tetap mempertahankan pilihan/preview saat item lain live.
-- **Live pane.** Di EasyWorship, panel Live menampilkan daftar slide item yang sedang live (slide aktif disorot) sekaligus monitor output audiens di bawahnya. Ini berbeda dari Worship Deck yang memakai chip bagian + kanvas Live; perilaku fungsional (navigasi slide Live, output terpisah dari Preview) tetap setara.
+- **Live pane.** Di EasyWorship, panel Live menampilkan isi tiap slide dan menyorot slide yang sedang tayang. Operator dapat mengklik slide mana pun untuk mengikuti pemimpin pujian. Anggur Baru kini menampilkan daftar slide Live dengan teks dan sorotan aktif. Chip bagian memilih slide pertama untuk bagian yang dilabeli, termasuk saat beberapa bagian bertipe sama, seperti Verse 1 dan Verse 2. [Manual EasyWorship 2009, alur menjalankan jadwal](https://www.fullcompass.com/common/files/12480-EasyWorshipManual.pdf#page=66)
 - **Latar.** Pemilih `Background ▾` berupa grid thumbnail; memilih latar langsung mengubah Preview. Latar yang sama dipakai lintas lagu saat Go Live berikutnya; latar tidak otomatis kembali per item kecuali direset (`Reset to Automatic Background`). Opsi latar mencakup override global per latar dan `Background Designer` untuk font/ukuran/warna/outline/alignment teks latar tersebut. Video latar EasyWorship diberi penanda `A` dan diputar berulang; Worship Deck menerapkan loop video latar/VJ dan menyimpan override per item secara eksplisit.
 - **Ayat.** Pencarian referensi (`Genesis 1:1-3`) memecah hasil per ayat; rentang beberapa ayat dapat menjadi satu slide auto-fit dengan referensi di kanan bawah. Tombol versi di bagian bawah berpindah terjemahan. Enter pada jendela utama dapat menjalankan tombol default `Go Live`; Worship Deck sengaja memakai F5/GO LIVE eksplisit agar tidak ada penayangan tak sengaja.
 - **Media.** Tab Media berisi Videos/Images/Feeds/DVD/Audio, tombol Add/Delete, dan pemutar dengan kontrol loop. Video H.264 MP4 dari luar dapat ditambahkan sebagai shortcut `.lnk`, tetapi pada instalasi ini thumbnail tampil sementara pratinjau tetap hitam dan aksi `Add Video to Schedule`/`Delete Video` nonaktif—konsisten dengan ketergantungan DirectShow codec. Worship Deck memakai Media Foundation dan menolak/melaporkan codec yang tidak didukung, bukan menampilkan item yang tidak bisa dipakai.
@@ -112,6 +112,40 @@ Temuan perilaku yang relevan:
 - **Fitur di luar cakupan yang terlihat.** Print Schedule/Reports, Add PowerPoint, SongSelect, Online/Feeds/DVD, Profiles, dan opsi DirectX tetap tidak diadopsi (lihat bagian 5).
 
 Tidak diklaim: pemutaran video/loop EasyWorship tidak dapat diuji sampai akhir karena aksi media nonaktif pada instalasi ini; observasi loop video latar EasyWorship terbatas pada penanda `A` dan dokumentasi perilaku, bukan pengukuran frame. Semua temuan di atas adalah hasil observasi UI, bukan salinan kode/aset.
+
+### 4.8 Observasi rekaman operator 9 Desember 2026
+
+| Waktu | Perilaku yang terlihat |
+| --- | --- |
+| 00:41–00:50 | Latar di layar audiens berganti beberapa kali sementara lirik yang sedang tayang dan daftar Live tetap terlihat. |
+| 00:52–00:57 | Palet latar dibuka dari sisi Preview. Kanvas Preview menerima latar baru sementara layar audiens mempertahankan latarnya sendiri. |
+| 01:24–01:41 | Operator menyiapkan ayat dan kembali mencari lagu. Layar audiens mempertahankan ayat yang sudah ditayangkan selama materi lain dipilih untuk Preview. |
+| 03:32–03:47 | Daftar slide menempati bagian atas panel Live. Area bawah berpindah dari grid materi ke monitor Live. |
+| 03:47–04:28 | Editor lagu dan pengaturan dibuka sementara layar audiens tetap menayangkan slide yang aktif. |
+
+Anggur Baru menempatkan Daftar slide Live di atas tab Monitor dan Latar. Pilihan tab hanya mengubah bagian bawah panel operator. Di tab Latar, VJ sekali klik mengubah latar tayangan yang sedang aktif. Palet Latar Preview menyiapkan latar sementara yang dibawa saat Go Live dari Preview. Pilih Otomatis untuk memakai latar bawaan item, atau Reset VJ untuk mengembalikan latar yang disiapkan saat Go Live.
+
+### 4.9 Observasi rekaman operator 10 Desember 2026
+
+| Waktu | Perilaku yang terlihat |
+| --- | --- |
+| 00:06–00:54 | Layar audiens dan monitor tayangan menampilkan latar tanpa teks. Daftar Live kosong, sementara Preview memuat materi dengan teks. |
+| 01:30–02:54 | Pengaturan dikelompokkan dalam General, Songs, Scripture, Alerts, Copyright Info, dan Advanced. Terlihat pengaturan margin, warna label bagian lagu, format referensi ayat, dan gaya Alert. |
+| 03:05–03:18 | Memilih beberapa video dari grid di panel Live mengganti latar audiens walau daftar Live masih kosong. Preview mempertahankan materi dan latarnya. |
+| 03:24–03:42 | Operator memilih latar lain untuk Preview. Layar audiens tetap menampilkan latar sebelumnya sampai materi ditayangkan. |
+| 03:42–03:54 | Daftar Live terisi setelah Go Live. Clear menyembunyikan teks, sementara video latar tetap terlihat dan operator masih bisa memilih baris slide Live. |
+
+Kedua track audio rekaman tidak memuat suara yang dapat dipakai untuk menetapkan perilaku audio. Urutan visual ini menetapkan perbedaan antara pilihan Latar Preview, pilihan Latar pada layar audiens, dan item Live yang berisi slide.
+
+#### Peta alur operator dan kriteria uji
+
+| Alur | Referensi rekaman | Anggur Baru saat ini dan sasaran perubahan |
+| --- | --- | --- |
+| Menemukan materi | 00:06–01:24: katalog berada di bawah Jadwal. Tampilan Preview menyesuaikan jenis materi. | Lagu dan Alkitab sudah masuk ke Preview lewat klik. Media mandiri berada di Pustaka bersama Lagu dan Alkitab. Klik kartu Media memuatnya ke Preview. Gunakan + Jadwal secara terpisah. |
+| Menyiapkan dan membawakan materi | Preview Summary menampilkan baris ringkas. Di 03:42, Live Full menampilkan isi slide untuk dipilih. | Grid, Full, dan Summary sudah tersedia untuk tiap panel. Uji bahwa perubahan tampilan mempertahankan slide aktif dan tidak mengubah tayangan saat operator masih di Preview. |
+| Mengendalikan layar audiens | 03:05–03:54: ganti Latar saat belum ada slide, siapkan Latar Preview, tayangkan, lalu gunakan Clear. | VJ dapat memulai Latar Live Mandiri. Latar Preview mendapat prioritas saat Go Live. Clear mempertahankan Latar dan dapat dibatalkan saat slide berubah melalui Pengaturan. |
+| Mengatur tampilan | 01:30–02:54: pengaturan per kategori, margin, gaya Lagu/Alkitab, warna label, Alert, dan hak cipta. | Anggur Baru punya tipografi Lagu/Alkitab, margin output, dan Pusat Alert. Rapikan akses per kategori dan cek kekurangan satu per satu. Warna label bagian merupakan penanda operator. Penempatan kredit dan referensi di audiens merupakan bagian render. |
+| Menjaga respons dan kontinuitas | Layar operator dan audiens terlihat bersamaan sepanjang demo. | Uji tiga siklus terpisah: klik ke tampilan Preview, klik slide Live ke layar audiens, dan ganti video Latar sampai frame pertama. Uji juga pergantian Jadwal saat tayangan lama masih berjalan. |
 
 ## 5. Yang sengaja tidak diterapkan
 
@@ -134,7 +168,7 @@ Analisis struktur/fungsi akar (biner, RTTI, form, schedule v5 biner, Paradox/BDE
 - Probe read-only database pengguna dan impor ke database sementara memverifikasi pemetaan 223 record/1.097 slide, dedup 149/74, dan 0 record invalid.
 - `--probe-media` native dan tes decode terabaikan memverifikasi decode video/audio Media Foundation nyata.
 - E2E manual/native memverifikasi: buka jadwal, preview, Go Live, output audiens/panggung, Black/Clear/Logo, alert, impor proyek dan Alkitab contoh, editor latar, pengaturan item, transport media, dan persistensi pengaturan.
-- Verifikasi khusus iterasi ini: pemutaran video 12 detik berjalan sesuai waktu nyata (transport 00:02 setelah ~3 detik), browser Media/Latar menampilkan thumbnail, tab memindahkan pustaka ke Live, menu Layar membuka panggung, dan Esc menutup panggung baik dari jendela panggung maupun jendela kontrol.
+- Verifikasi khusus iterasi ini: pemutaran video 12 detik berjalan sesuai waktu nyata (transport 00:02 setelah ~3 detik), tab Latar menampilkan thumbnail, menu Layar membuka panggung, dan Esc menutup panggung baik dari jendela panggung maupun jendela kontrol.
 - Tidak ada lagi klaim pengujian berbasis browser; stack web lama diarsipkan di `archive/worship-deck-legacy-tauri-web-2026-10-30.tar.gz` lalu dihapus.
 
 ## 7. Batas legal

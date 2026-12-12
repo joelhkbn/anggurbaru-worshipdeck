@@ -1,4 +1,25 @@
+# Anggur Baru Worship Deck v1.0.0
+
+## Rilis Windows x64, 12 Desember 2026
+
+- Nomor publik pertama 1.0.0 menggantikan label build internal 2.0.0. Lokasi data tetap sama.
+- Cadangan otomatis setelah frame pertama, dengan koneksi SQLite terpisah. Worker berhenti di titik pemeriksaan saat Live. Penyalinan dan SHA-256 dibagi per 128 KiB. Stop Live melanjutkan pekerjaan. Penutupan, pemulihan atau perubahan berkas yang berpotensi bentrok membatalkan pekerjaan sementara.
+- Panduan offline dalam menu Bantuan memuat 19 topik dan 4 bagian lembar cepat. Cari topik berdasarkan judul atau isi. Kedua dokumen ikut dalam installer dan ZIP.
+- cargo fmt, check, build rilis dan pemeriksaan perbedaan Git lulus. Clippy sukses dengan tiga peringatan. Tes reguler 141 lulus. Lima tes media Windows tambahan dan satu tes paket AYT/WEB lulus. Empat probe sumber eksternal dan pembuat ulang data contoh tidak dijalankan.
+- Uji native dengan folder data terpisah dan berkas sintetis 512 MiB. Aktivitas backup pertama terdeteksi sekitar 3,7 detik setelah proses diluncurkan. Arsip selesai dengan ukuran 536.875.355 byte. Angka ini mengukur awal aktivitas cadangan, bukan waktu interaksi atau FPS. Pencarian backup di Panduan dan probe Media Foundation video fixture berhasil.
+- Verifikasi rilis ini tidak mencakup instalasi pada komputer bersih atau ibadah dengan proyektor fisik. Artefak belum ditandatangani. Gunakan CHECKSUMS.txt untuk SHA-256 terbaru. Jalankan tools/package.ps1 setelah build rilis.
+
+## Riwayat pengujian build internal
+
 # BUILD REPORT — Anggur Baru Worship Deck 2.0
+
+## Pembaruan 12 Desember 2026
+
+Build operator mengoptimalkan modul native dan memakai buffer RGBA yang sama untuk dekode dan pembuatan texture CPU. Pengujian probe 8 detik dengan rekaman 1080p 59,94 FPS menghasilkan 316 dan 324 frame terbaca pada build Studio. Probe menghitung frame yang diambil dari decoder. Pengukuran FPS monitor memerlukan pengukuran presentasi layar terpisah.
+
+Latar Live Mandiri, Kontinuitas Latar, opsi Clear, kategori Pengaturan, dan Mode performa tersedia di ruang kerja operator.
+
+Pengaturan Tampilan menyimpan Tema operator, Palet operator, dan opsi Gradasi bergerak. Pengaturan lama memakai palet Anggur dengan gradasi aktif dan mempertahankan pilihan Gelap atau Terang.
 
 Date: 2026-10-31  
 Build host: Windows 11 Pro 10.0.26200 (x64)  

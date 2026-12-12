@@ -1,10 +1,11 @@
 use crate::assets::{ImageStore, VideoTexture};
 use crate::media::{MediaEvent, MediaPlayer, PlayerStatus};
 use crate::platform;
-use crate::theme::{self, Palette, Theme};
+use crate::theme::{self, Theme};
 use crate::workspace;
 use eframe::egui;
 use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use worship_core::easyworship::{EasyWorshipLibrary, EasyWorshipSchedule};
 use worship_core::models::*;
@@ -20,11 +21,13 @@ use worship_core::settings::AppSettings;
 pub enum ResourceTab {
     Songs,
     Scriptures,
+    Media,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum LiveBrowserTab {
-    Media,
+    #[default]
+    Monitor,
     Backgrounds,
 }
 
@@ -39,6 +42,27 @@ pub struct Toast {
     pub text: String,
     pub kind: ToastKind,
     pub until: Instant,
+}
+
+fn live_needs_schedule_reload(
+    cached_schedule: Option<&str>,
+    active_schedule: Option<&str>,
+) -> bool {
+    cached_schedule != active_schedule
+}
+
+#[cfg(test)]
+mod live_update_tests {
+    use super::live_needs_schedule_reload;
+
+    #[test]
+    fn live_navigation_reuses_the_loaded_schedule() {
+        assert!(!live_needs_schedule_reload(Some("ibadah"), Some("ibadah")));
+        assert!(!live_needs_schedule_reload(None, None));
+        assert!(live_needs_schedule_reload(Some("ibadah"), Some("lain")));
+        assert!(live_needs_schedule_reload(None, Some("ibadah")));
+        assert!(live_needs_schedule_reload(Some("ibadah"), None));
+    }
 }
 
 pub struct NewScheduleForm {
@@ -400,6 +424,10 @@ pub enum Dialog {
     ConfirmLibraryRestore {
         path: String,
     },
+    ConfirmBibleVersionDelete {
+        id: String,
+        name: String,
+    },
     Alerts,
     ImportBible {
         path: String,
@@ -415,6 +443,10 @@ pub enum Dialog {
     Check(ScheduleCheckReport),
     About,
     Shortcuts,
+    Guide {
+        query: String,
+        selected: usize,
+    },
 }
 
 pub enum AppAction {
@@ -513,10 +545,13 @@ pub enum AppAction {
     ExportLibrary(String),
     SaveItemToLibrary(String),
     ImportMedia,
+    ImportBackgrounds,
     SetGlobalBackground(String),
     SetVjBackground(String),
+    SetPreviewBackground(Option<String>),
     ClearVj,
     SaveSettings(Box<AppSettings>),
+    SaveTransition(worship_core::settings::TransitionSettings),
     LocateItem(String),
     OpenDataFolder,
     Quit,
@@ -539,17 +574,20 @@ pub struct NativeApp {
     /// Schedule row that should be scrolled into view on the next frame
     /// (set after adding/duplicating an item so the operator sees it).
     pub schedule_scroll_to: Option<String>,
-    pub last_resource_double_click: Option<(String, Instant)>,
-    pub control: Option<ControlSnapshot>,
+    pub control: Option<Arc<ControlSnapshot>>,
     pub live_notes: Option<String>,
 
     pub resource_tab: ResourceTab,
     pub live_browser_tab: LiveBrowserTab,
+    pub preview_slide_display: workspace::SlideDisplay,
+    pub live_slide_display: workspace::SlideDisplay,
+    pub vj_one_click: bool,
     pub songs: Vec<Song>,
     pub song_search: String,
     pub favorites_only: bool,
     pub selected_song_id: Option<String>,
     pub media_assets: Vec<MediaAsset>,
+    pub background_assets: Vec<MediaAsset>,
     pub media_search: String,
     pub media_kind: Option<String>,
     pub selected_media_id: Option<String>,
@@ -603,6 +641,7 @@ pub struct NativeApp {
     pub last_live_key: Option<(String, usize)>,
     pub live_fade_duration_ms: u32,
     pub last_backup_check: Option<Instant>,
+    backup_running: bool,
     pub theme_dirty: bool,
     pub layout_epoch: u32,
     pub applied_ui_scale: f32,
@@ -679,16 +718,7 @@ impl NativeApp {
             })
             .or_else(|| primary.as_ref().map(|m| m.key.clone()));
 
-        let palette = if settings.theme == "light" {
-            Palette::light()
-        } else {
-            Palette::dark()
-        };
-        let native_theme = Theme {
-            palette,
-            slide_families: loaded_families,
-            is_dark: settings.theme != "light",
-        };
+        let native_theme = Theme::new(&settings, loaded_families);
         theme::apply(&cc.egui_ctx, &native_theme);
         let ui_scale = settings.ui_scale;
         cc.egui_ctx.set_zoom_factor(ui_scale);
@@ -707,16 +737,19 @@ impl NativeApp {
             schedule_selection: Vec::new(),
             schedule_anchor: None,
             schedule_scroll_to: None,
-            last_resource_double_click: None,
             control: None,
             live_notes: None,
             resource_tab: ResourceTab::Songs,
-            live_browser_tab: LiveBrowserTab::Media,
+            live_browser_tab: LiveBrowserTab::default(),
+            preview_slide_display: workspace::SlideDisplay::Full,
+            live_slide_display: workspace::SlideDisplay::Grid,
+            vj_one_click: false,
             songs: Vec::new(),
             song_search: String::new(),
             favorites_only: false,
             selected_song_id: None,
             media_assets: Vec::new(),
+            background_assets: Vec::new(),
             media_search: String::new(),
             media_kind: None,
             selected_media_id: None,
@@ -764,6 +797,7 @@ impl NativeApp {
             last_live_key: None,
             live_fade_duration_ms: 0,
             last_backup_check: None,
+            backup_running: false,
             theme_dirty: false,
             layout_epoch: 0,
             applied_ui_scale: ui_scale,
@@ -843,12 +877,10 @@ impl NativeApp {
     }
 
     fn reload_settings_dependents(&mut self) {
-        self.theme.is_dark = self.settings.theme != "light";
-        self.theme.palette = if self.theme.is_dark {
-            Palette::dark()
-        } else {
-            Palette::light()
-        };
+        self.theme = Theme::new(
+            &self.settings,
+            std::mem::take(&mut self.theme.slide_families),
+        );
         self.theme_dirty = true;
     }
 
@@ -908,6 +940,12 @@ impl NativeApp {
     }
 
     pub fn reload_backgrounds(&mut self) {
+        if let Some(service) = self.service_ref() {
+            match service.list_background_assets() {
+                Ok(assets) => self.background_assets = assets,
+                Err(error) => self.error(error),
+            }
+        }
         let Some(service) = self.service() else {
             return;
         };
@@ -944,7 +982,9 @@ impl NativeApp {
                 }
                 self.bible_versions = versions;
                 self.reset_scripture_view();
-                self.run_scripture_search();
+                if self.selected_bible_id.is_some() {
+                    self.run_scripture_search();
+                }
             }
             Err(error) => self.error(error),
         }
@@ -1052,13 +1092,29 @@ impl NativeApp {
         self.refresh_snapshot();
     }
 
+    fn refresh_after_live_change(&mut self) {
+        self.refresh_snapshot();
+        let cached = self.schedule.as_ref().map(|schedule| schedule.id.as_str());
+        let active = self
+            .control
+            .as_ref()
+            .and_then(|control| control.schedule_id.as_deref());
+        if live_needs_schedule_reload(cached, active) {
+            self.reload_schedule();
+        } else {
+            self.live_notes = self
+                .service_ref()
+                .and_then(|service| service.live_notes().ok().flatten());
+        }
+    }
+
     pub fn refresh_snapshot(&mut self) {
         let Some(service) = self.service() else {
             return;
         };
         match service.control_snapshot() {
             Ok(snapshot) => {
-                self.control = Some(snapshot);
+                self.control = Some(Arc::new(snapshot));
             }
             Err(error) => {
                 if self
@@ -1115,7 +1171,6 @@ impl NativeApp {
                 self.refresh_snapshot();
                 self.preview_item(&result.item_id);
                 self.dirty_schedules = true;
-                self.toast("Lagu ditambahkan ke jadwal.", ToastKind::Success);
             }
             Err(error) => self.error(error),
         }
@@ -1157,10 +1212,6 @@ impl NativeApp {
             Ok(()) => {
                 self.selected_item_id = None;
                 self.refresh_snapshot();
-                self.toast(
-                    "Ayat dimuat ke Preview. Tekan Go Live atau klik dua kali lagi untuk menayangkan.",
-                    ToastKind::Info,
-                );
             }
             Err(error) => self.error(error),
         }
@@ -1197,7 +1248,6 @@ impl NativeApp {
                 self.refresh_snapshot();
                 self.preview_item(&result.item_id);
                 self.dirty_schedules = true;
-                self.toast("Ayat ditambahkan ke jadwal.", ToastKind::Success);
             }
             Err(error) => self.error(error),
         }
@@ -1221,7 +1271,6 @@ impl NativeApp {
                 self.refresh_snapshot();
                 self.preview_item(&result.item_id);
                 self.dirty_schedules = true;
-                self.toast("Media ditambahkan ke jadwal.", ToastKind::Success);
             }
             Err(error) => self.error(error),
         }
@@ -1260,17 +1309,6 @@ impl NativeApp {
             }
             Err(error) => self.error(error),
         }
-    }
-
-    pub fn allow_resource_double_click(&mut self, key: &str) -> bool {
-        let now = Instant::now();
-        if let Some((last, at)) = &self.last_resource_double_click {
-            if last == key && now.duration_since(*at) < Duration::from_millis(350) {
-                return false;
-            }
-        }
-        self.last_resource_double_click = Some((key.to_string(), now));
-        true
     }
 
     pub fn request_scripture_search(&mut self) {
@@ -1555,11 +1593,7 @@ impl NativeApp {
                 .filter(|item| *item >= low && *item <= high)
                 .collect();
         } else if self.scripture_manual_selection && selected.contains(&verse) {
-            // Clicking a verse that is already part of a manual selection keeps
-            // the whole selection: it is the first click of a possible
-            // double-click, and collapsing here would make "double-click to
-            // preview" lose the other verses. Automatic selections (chapter or
-            // search results) still narrow down on the first click.
+            // Keep the selected range when clicking one of its verses again.
         } else {
             let contiguous = selected.windows(2).all(|pair| pair[1] == pair[0] + 1);
             let adjacent = if selected.is_empty() {
@@ -1586,14 +1620,6 @@ impl NativeApp {
         self.scripture_manual_selection = true;
         self.scripture_result = Some(view.result_for(&self.scripture_selected));
         self.refresh_scripture_compare();
-    }
-
-    /// Double-click a verse: reuse an existing multi-verse selection when the
-    /// verse is already part of it, otherwise select just that verse.
-    pub fn activate_scripture_verse(&mut self, verse: i64) {
-        if !self.scripture_selected.contains(&verse) {
-            self.scripture_click_verse(verse, false, false);
-        }
     }
 
     /// Select every verse of the chapter on screen. This is the explicit way to
@@ -1899,7 +1925,6 @@ impl NativeApp {
                             self.dirty_schedules = true;
                             self.reload_schedules();
                             self.open_schedule_by_id(&schedule.id, true);
-                            self.toast("Jadwal baru dibuat.", ToastKind::Success);
                         }
                         Err(error) => self.error(error),
                     }
@@ -1917,7 +1942,6 @@ impl NativeApp {
                                     self.selected_item_id = None;
                                     self.refresh_snapshot();
                                 }
-                                self.toast("Jadwal dihapus.", ToastKind::Success);
                             }
                             Err(error) => self.error(error),
                         }
@@ -1963,7 +1987,6 @@ impl NativeApp {
                                 self.schedule_scroll_to = Some(result.item_id.clone());
                                 self.dirty_schedules = true;
                                 self.preview_item(&result.item_id);
-                                self.toast("Item diduplikasi.", ToastKind::Success);
                             }
                             Err(error) => self.error(error),
                         }
@@ -1991,7 +2014,6 @@ impl NativeApp {
                                 self.selected_item_id = Some(id);
                                 self.dirty_schedules = true;
                                 self.refresh_snapshot();
-                                self.toast("Urutan item diperbarui.", ToastKind::Success);
                             }
                             Err(error) => self.error(error),
                         }
@@ -2008,7 +2030,6 @@ impl NativeApp {
                                 self.dirty_schedules = true;
                                 self.refresh_snapshot();
                                 self.reload_schedule();
-                                self.toast("Item dihapus.", ToastKind::Success);
                             }
                             Err(error) => self.error(error),
                         }
@@ -2068,15 +2089,8 @@ impl NativeApp {
                                 && self.monitors.iter().any(|monitor| !monitor.is_primary)
                             {
                                 self.audience_open = true;
-                                self.toast(
-                                    "Live dimulai. Output audiens dibuka di monitor tambahan.",
-                                    ToastKind::Success,
-                                );
-                            } else {
-                                self.toast("Live dimulai.", ToastKind::Success);
                             }
-                            self.refresh_snapshot();
-                            self.reload_schedule();
+                            self.refresh_after_live_change();
                         }
                         Err(error) => self.error(error),
                     }
@@ -2086,7 +2100,7 @@ impl NativeApp {
                         if let Err(error) = service.stop_live() {
                             self.error(error);
                         }
-                        self.refresh_snapshot();
+                        self.refresh_after_live_change();
                     }
                 }
                 AppAction::GoLiveItem(id) => {
@@ -2094,8 +2108,7 @@ impl NativeApp {
                         if let Err(error) = service.go_live_item(&id) {
                             self.error(error);
                         }
-                        self.refresh_snapshot();
-                        self.reload_schedule();
+                        self.refresh_after_live_change();
                     }
                 }
                 AppAction::NextItem => {
@@ -2103,8 +2116,7 @@ impl NativeApp {
                         if let Err(error) = service.go_live_next_item() {
                             self.error(error);
                         }
-                        self.refresh_snapshot();
-                        self.reload_schedule();
+                        self.refresh_after_live_change();
                     }
                 }
                 AppAction::PreviousItem => {
@@ -2112,8 +2124,7 @@ impl NativeApp {
                         if let Err(error) = service.go_live_previous_item() {
                             self.error(error);
                         }
-                        self.refresh_snapshot();
-                        self.reload_schedule();
+                        self.refresh_after_live_change();
                     }
                 }
                 AppAction::NextSlide
@@ -2258,7 +2269,6 @@ impl NativeApp {
                                 self.selected_song_id = Some(song.id.clone());
                                 self.resource_tab = ResourceTab::Songs;
                                 self.dialog = Dialog::None;
-                                self.toast("Lagu baru disimpan.", ToastKind::Success);
                             }
                             Err(error) => self.error(error),
                         }
@@ -2273,7 +2283,6 @@ impl NativeApp {
                                 self.selected_song_id = Some(song.id.clone());
                                 self.resource_tab = ResourceTab::Songs;
                                 self.dialog = Dialog::None;
-                                self.toast("Lagu diperbarui.", ToastKind::Success);
                             }
                             Err(error) => self.error(error),
                         }
@@ -2286,7 +2295,6 @@ impl NativeApp {
                                 self.dirty_songs = true;
                                 self.reload_songs();
                                 self.dialog = Dialog::None;
-                                self.toast("Lagu dihapus dari pustaka.", ToastKind::Success);
                             }
                             Err(error) => self.error(error),
                         }
@@ -2329,7 +2337,6 @@ impl NativeApp {
                             Ok(()) => {
                                 self.dialog = Dialog::None;
                                 self.reload_schedule();
-                                self.toast("Pengaturan item disimpan.", ToastKind::Success);
                             }
                             Err(error) => self.error(error),
                         }
@@ -2340,7 +2347,6 @@ impl NativeApp {
                         match service.set_item_background(&item_id, None) {
                             Ok(_) => {
                                 self.reload_schedule();
-                                self.toast("Latar item kembali otomatis.", ToastKind::Success);
                             }
                             Err(error) => self.error(error),
                         }
@@ -2374,7 +2380,6 @@ impl NativeApp {
                                 self.dirty_backgrounds = true;
                                 self.reload_backgrounds();
                                 self.dialog = Dialog::None;
-                                self.toast("Latar disimpan.", ToastKind::Success);
                             }
                             Err(error) => self.error(error),
                         }
@@ -2387,7 +2392,6 @@ impl NativeApp {
                                 self.dirty_backgrounds = true;
                                 self.reload_backgrounds();
                                 self.dialog = Dialog::None;
-                                self.toast("Latar dihapus.", ToastKind::Success);
                             }
                             Err(error) => self.error(error),
                         }
@@ -2442,7 +2446,6 @@ impl NativeApp {
                                 self.dirty_media = true;
                                 self.reload_media();
                                 self.dialog = Dialog::None;
-                                self.toast("Media dihapus dari pustaka.", ToastKind::Success);
                             }
                             Err(error) => self.error(error),
                         }
@@ -2710,13 +2713,16 @@ impl NativeApp {
                                 self.schedule = Some(schedule);
                                 self.dirty_schedules = true;
                                 self.dialog = Dialog::None;
-                                self.toast("Info jadwal diperbarui.", ToastKind::Success);
                             }
                             Err(error) => self.error(error),
                         }
                     }
                 }
-                AppAction::ImportMedia => self.import_media(),
+                AppAction::ImportMedia => {
+                    self.resource_tab = ResourceTab::Media;
+                    self.import_media(false);
+                }
+                AppAction::ImportBackgrounds => self.import_media(true),
                 AppAction::SetGlobalBackground(id) => {
                     if let Some(service) = self.service() {
                         match service.set_global_background(&id) {
@@ -2724,18 +2730,28 @@ impl NativeApp {
                                 self.dirty_backgrounds = true;
                                 self.reload_backgrounds();
                                 self.refresh_snapshot();
-                                self.toast("Latar global diperbarui.", ToastKind::Success);
                             }
                             Err(error) => self.error(error),
                         }
                     }
                 }
+                AppAction::SetPreviewBackground(id) => {
+                    if let Some(service) = self.service_ref() {
+                        match service.set_preview_background(id.as_deref()) {
+                            Ok(()) => self.refresh_snapshot(),
+                            Err(error) => self.error(error),
+                        }
+                    }
+                }
                 AppAction::SetVjBackground(id) => {
+                    let starting = self.control.as_ref().is_some_and(|c| c.live.is_none());
                     if let Some(service) = self.service() {
                         match service.set_vj_background(&id) {
                             Ok(()) => {
-                                self.refresh_snapshot();
-                                self.toast("Latar Live diganti.", ToastKind::Success);
+                                if starting && self.monitors.iter().any(|m| !m.is_primary) {
+                                    self.audience_open = true;
+                                }
+                                self.refresh_after_live_change();
                             }
                             Err(error) => self.error(error),
                         }
@@ -2745,8 +2761,18 @@ impl NativeApp {
                     if let Some(service) = self.service() {
                         match service.clear_vj_background() {
                             Ok(()) => {
+                                self.refresh_after_live_change();
+                            }
+                            Err(error) => self.error(error),
+                        }
+                    }
+                }
+                AppAction::SaveTransition(transition) => {
+                    if let Some(service) = self.service() {
+                        match service.save_transition(transition) {
+                            Ok(saved) => {
+                                self.settings.transition = saved;
                                 self.refresh_snapshot();
-                                self.toast("VJ direset.".to_string(), ToastKind::Success);
                             }
                             Err(error) => self.error(error),
                         }
@@ -2759,7 +2785,6 @@ impl NativeApp {
                                 self.settings = saved;
                                 self.reload_settings_dependents();
                                 self.refresh_snapshot();
-                                self.toast("Pengaturan disimpan.", ToastKind::Success);
                             }
                             Err(error) => self.error(error),
                         }
@@ -2788,8 +2813,13 @@ impl NativeApp {
         had_actions
     }
 
-    fn import_media(&mut self) {
-        let Some(files) = platform::pick_files("Impor media ke pustaka") else {
+    fn import_media(&mut self, as_background: bool) {
+        let files = if as_background {
+            platform::pick_background_files()
+        } else {
+            platform::pick_files("Impor media ke pustaka")
+        };
+        let Some(files) = files else {
             return;
         };
         let paths: Vec<String> = files
@@ -2799,25 +2829,32 @@ impl NativeApp {
         let Some(service) = self.service() else {
             return;
         };
-        match service.import_media(&paths, true) {
+        let report = if as_background {
+            service.import_backgrounds(&paths)
+        } else {
+            service.import_media(&paths, true)
+        };
+        let label = if as_background { "latar" } else { "media" };
+        match report {
             Ok(report) => {
                 let imported = report.assets.len();
                 let errors = report.errors.len();
                 self.dirty_media = true;
                 self.reload_media();
+                self.reload_backgrounds();
                 if errors > 0 {
                     self.toast(
-                        format!("{imported} media diimpor, {errors} gagal."),
+                        format!("{imported} {label} diimpor, {errors} gagal."),
                         ToastKind::Error,
                     );
                 } else if let Some(warning) = report.warnings.first() {
                     self.toast(
-                        format!("{imported} media diimpor. {warning}"),
+                        format!("{imported} {label} diimpor. {warning}"),
                         ToastKind::Info,
                     );
                 } else {
                     self.toast(
-                        format!("{imported} media diimpor ke pustaka."),
+                        format!("{imported} {label} diimpor ke pustaka."),
                         ToastKind::Success,
                     );
                 }
@@ -2947,8 +2984,8 @@ impl NativeApp {
         let Some(control) = self.control.clone() else {
             return;
         };
-        let live = control.live.clone();
-        let preview = control.preview.clone();
+        let live = &control.live;
+        let preview = &control.preview;
         let master = self.settings.master_volume;
         let black_like = matches!(control.mode, OutputMode::Black | OutputMode::Logo);
 
@@ -2959,12 +2996,13 @@ impl NativeApp {
             self.live_video.clear();
             if let (Some(view), Some(_)) = (live.as_ref(), live_media_key.as_ref()) {
                 if let Some(media) = &view.media {
-                    self.live_media = Some(MediaPlayer::start(
+                    self.live_media = Some(MediaPlayer::start_with_repaint(
                         &media.path,
                         view.playback.status == "playing" && !black_like,
                         view.playback.muted,
                         view.playback.volume * master,
                         view.playback.loop_playback,
+                        Some(ctx.clone()),
                     ));
                 }
             }
@@ -2995,11 +3033,13 @@ impl NativeApp {
         if live_bg_key != self.live_background_key {
             self.live_background = None;
             self.live_background_key = live_bg_key.clone();
-            self.live_background_video.clear();
             if let Some(path) = live_bg_key.as_ref() {
+                self.live_background_video.seq = 0;
                 // Background/VJ videos loop by default; foreground media videos
                 // are forced to play once in the core presentation model.
-                self.live_background = Some(MediaPlayer::start(path, true, true, 0.0, true));
+                self.live_background = Some(MediaPlayer::start_background(path, ctx.clone()));
+            } else {
+                self.live_background_video.clear();
             }
         }
 
@@ -3017,12 +3057,16 @@ impl NativeApp {
             self.preview_poster_key = poster_key.clone();
             self.preview_poster.clear();
             if let Some((_, path)) = preview_video.as_ref() {
-                let has_thumbnail = self.media_assets.iter().any(|asset| {
-                    (asset.path == *path
-                        || asset.managed_path.as_deref() == Some(path.as_str())
-                        || asset.source_path.as_deref() == Some(path.as_str()))
-                        && asset.thumbnail_path.is_some()
-                });
+                let has_thumbnail =
+                    self.background_assets
+                        .iter()
+                        .chain(&self.media_assets)
+                        .any(|asset| {
+                            (asset.path == *path
+                                || asset.managed_path.as_deref() == Some(path.as_str())
+                                || asset.source_path.as_deref() == Some(path.as_str()))
+                                && asset.thumbnail_path.is_some()
+                        });
                 if !has_thumbnail {
                     self.preview_poster_player =
                         Some(MediaPlayer::start(path, true, true, 0.0, false));
@@ -3143,7 +3187,10 @@ impl NativeApp {
                     needs_snapshot = true;
                 }
                 ("live-background", MediaEvent::Error(message)) => {
-                    tracing::warn!("Live background media error: {message}");
+                    self.toast(
+                        format!("Video Latar gagal diputar: {message}"),
+                        ToastKind::Error,
+                    );
                 }
                 _ => {}
             }
@@ -3221,14 +3268,22 @@ impl NativeApp {
         }
         self.update_transition_state();
         self.sync_media(ctx);
-        if self
-            .last_backup_check
-            .is_none_or(|at| at.elapsed() > Duration::from_secs(3600))
-        {
-            self.last_backup_check = Some(Instant::now());
+        // Let the first frame reach the operator before any backup I/O.
+        let check = ctx.cumulative_frame_nr() > 0
+            && self
+                .last_backup_check
+                .is_none_or(|at| at.elapsed() > Duration::from_secs(3600));
+        if check || self.backup_running {
+            if check {
+                self.last_backup_check = Some(Instant::now());
+            }
             if let Some(service) = self.service_ref() {
-                if let Err(error) = service.auto_backup_if_due() {
-                    tracing::warn!("Automatic backup check failed: {error}");
+                match service.poll_automatic_backup(check) {
+                    Ok(running) => self.backup_running = running,
+                    Err(error) => {
+                        self.backup_running = false;
+                        self.error(format!("Cadangan otomatis gagal. {error}"));
+                    }
                 }
             }
         }
@@ -3239,14 +3294,14 @@ impl NativeApp {
         {
             ctx.request_repaint_after(Duration::from_millis(16));
         }
-        if self.toast.is_some()
-            || self.live_media.is_some()
-            || self.live_audio.is_some()
-            || self.live_background.is_some()
-            || self.preview_poster_player.is_some()
-        {
+        if self.preview_poster_player.is_some() {
             ctx.request_repaint_after(Duration::from_millis(16));
         }
+        theme::schedule_gradient(
+            ctx,
+            &self.settings,
+            self.control.as_ref().is_some_and(|c| c.live.is_some()),
+        );
     }
 
     pub fn set_stage_open(&mut self, open: bool) {
@@ -3302,6 +3357,20 @@ impl NativeApp {
         key.and_then(|key| self.monitors.iter().find(|m| m.key == key))
             .or_else(|| self.monitors.iter().find(|m| !m.is_primary))
             .or_else(|| self.monitors.first())
+    }
+
+    pub fn asset_thumbnail(
+        &mut self,
+        ctx: &egui::Context,
+        asset_id: &str,
+    ) -> Option<egui::TextureHandle> {
+        let asset = self
+            .background_assets
+            .iter()
+            .chain(&self.media_assets)
+            .find(|asset| asset.id == asset_id)?;
+        self.images
+            .video_thumbnail(ctx, &self.data_paths.as_ref()?.thumbnails_dir, asset)
     }
 
     pub fn service_ref(&self) -> Option<&WorshipService> {
@@ -3367,7 +3436,7 @@ impl eframe::App for NativeApp {
             egui::CentralPanel::default()
                 .frame(
                     egui::Frame::NONE
-                        .fill(self.theme.palette.bg)
+                        .fill(self.theme.operator.bg)
                         .inner_margin(24.0),
                 )
                 .show(ui, |ui| {
@@ -3388,6 +3457,7 @@ impl eframe::App for NativeApp {
             self.handle_shortcuts(&ctx);
         }
         if self.process_actions() {
+            self.update_transition_state();
             ctx.request_repaint();
         }
         if self.theme_dirty {
@@ -3531,7 +3601,7 @@ impl NativeApp {
             self.toast = None;
             return;
         }
-        let p = self.theme.palette;
+        let p = self.theme.operator;
         let (fill, stroke) = match toast.kind {
             ToastKind::Info => (p.panel_alt, p.blue),
             ToastKind::Success => (p.panel_alt, p.ok),
@@ -3570,8 +3640,5 @@ fn initialize() -> Result<(WorshipService, AppSettings, StartupInfo, DataPaths),
     let service = WorshipService::open(paths.clone()).map_err(|e| e.to_string())?;
     let settings = service.settings().map_err(|e| e.to_string())?;
     let startup = service.startup_info().map_err(|e| e.to_string())?;
-    if let Err(error) = service.auto_backup_if_due() {
-        tracing::warn!("Automatic backup failed: {error}");
-    }
     Ok((service, settings, startup, paths))
 }

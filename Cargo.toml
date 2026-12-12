@@ -2,8 +2,12 @@
 members = ["core", "native"]
 resolver = "2"
 
+# Keep the native video conversion loop optimized during operator trials.
+[profile.dev.package.worship-deck-native]
+opt-level = 3
+
 [profile.release]
 codegen-units = 1
 lto = true
-opt-level = "s"
+opt-level = 3
 strip = true

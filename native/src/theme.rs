@@ -4,6 +4,7 @@ use eframe::egui::{
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
+use worship_core::settings::{AppSettings, OperatorPalette};
 
 #[derive(Clone, Copy)]
 pub struct Palette {
@@ -17,6 +18,7 @@ pub struct Palette {
     pub muted: Color32,
     pub faint: Color32,
     pub accent: Color32,
+    pub on_accent: Color32,
     pub accent_soft: Color32,
     pub blue: Color32,
     pub live: Color32,
@@ -40,6 +42,7 @@ impl Palette {
             muted: Color32::from_rgb(0x99, 0xa5, 0xb8),
             faint: Color32::from_rgb(0x7a, 0x86, 0x99),
             accent: Color32::from_rgb(0xf0, 0xa5, 0x3c),
+            on_accent: Color32::BLACK,
             accent_soft: Color32::from_rgb(0x3a, 0x2c, 0x1a),
             blue: Color32::from_rgb(0x62, 0x9c, 0xff),
             live: Color32::from_rgb(0xff, 0x5a, 0x6a),
@@ -63,6 +66,7 @@ impl Palette {
             muted: Color32::from_rgb(0x54, 0x61, 0x72),
             faint: Color32::from_rgb(0x6e, 0x79, 0x88),
             accent: Color32::from_rgb(0xb9, 0x6f, 0x0c),
+            on_accent: Color32::WHITE,
             accent_soft: Color32::from_rgb(0xfb, 0xee, 0xdb),
             blue: Color32::from_rgb(0x1f, 0x64, 0xcf),
             live: Color32::from_rgb(0xc5, 0x2f, 0x43),
@@ -77,8 +81,105 @@ impl Palette {
 
 pub struct Theme {
     pub palette: Palette,
+    pub operator: Palette,
     pub slide_families: Vec<String>,
     pub is_dark: bool,
+}
+
+impl Theme {
+    pub fn new(settings: &AppSettings, slide_families: Vec<String>) -> Self {
+        let is_dark = settings.theme != "light";
+        let palette = if is_dark {
+            Palette::dark()
+        } else {
+            Palette::light()
+        };
+        let [first, second, accent] = gradient_colors(settings.operator_palette, is_dark);
+        let mut operator = palette;
+        operator.bg = palette.bg.lerp_to_gamma(first, 0.18);
+        operator.panel = palette.panel.lerp_to_gamma(first, 0.14);
+        operator.panel_alt = palette.panel_alt.lerp_to_gamma(second, 0.16);
+        operator.raised = palette.raised.lerp_to_gamma(first, 0.22);
+        operator.selection = palette.selection.lerp_to_gamma(first, 0.42);
+        operator.accent = accent;
+        operator.accent_soft = operator.panel.lerp_to_gamma(accent, 0.16);
+        Self {
+            palette: Palette::dark(),
+            operator,
+            is_dark,
+            slide_families,
+        }
+    }
+}
+
+fn gradient_colors(choice: OperatorPalette, dark: bool) -> [Color32; 3] {
+    use OperatorPalette::*;
+    let (a, b, bright, deep) = match choice {
+        Anggur => (0x7943ba, 0xb53976, 0xffcf85, 0x884198),
+        Samudra => (0x2356c6, 0x099fae, 0x79e5ff, 0x006689),
+        Hutan => (0x007866, 0x89a540, 0xa1efb3, 0x176347),
+        Senja => (0xbe415c, 0xe88926, 0xffb886, 0xa23d21),
+    };
+    let rgb = |n: u32| Color32::from_rgb((n >> 16) as u8, (n >> 8) as u8, n as u8);
+    [rgb(a), rgb(b), rgb(if dark { bright } else { deep })]
+}
+
+#[test]
+fn gradient_budget_prioritizes_live_video() {
+    assert_eq!(gradient_interval("economy", false), None);
+    assert_eq!(gradient_interval("high", true), Some(0));
+    assert!(gradient_interval("balanced", true) > gradient_interval("balanced", false));
+}
+
+fn gradient_interval(mode: &str, live: bool) -> Option<u64> {
+    match mode {
+        "economy" => None,
+        "high" => Some(0),
+        _ if live => Some(120),
+        _ => Some(33),
+    }
+}
+
+pub fn schedule_gradient(ctx: &egui::Context, settings: &AppSettings, live: bool) {
+    if settings.moving_gradient {
+        if let Some(ms) = gradient_interval(&settings.performance_mode, live) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(ms));
+        }
+    }
+}
+
+/// Paint a slowly shifting wash behind operator controls using one mesh.
+pub fn paint_gradient(ui: &egui::Ui, rect: egui::Rect, settings: &AppSettings, strength: f32) {
+    if !rect.is_positive() || !rect.is_finite() {
+        return;
+    }
+    let dark = settings.theme != "light";
+    let [a, b, _] = gradient_colors(settings.operator_palette, dark);
+    let phase = if settings.moving_gradient && settings.performance_mode != "economy" {
+        ui.input(|i| (i.time * 0.35).rem_euclid(std::f64::consts::TAU) as f32)
+    } else {
+        0.0
+    };
+    let mut mesh = egui::Mesh::default();
+    const COLS: u32 = 24;
+    for row in 0..=4 {
+        let y = row as f32 / 4.0;
+        for col in 0..=COLS {
+            let x = col as f32 / COLS as f32;
+            let wave = x * 6.8 + y * 1.9;
+            let blend = 0.5 + 0.5 * (wave + phase).sin();
+            let glow = 0.68 + 0.32 * (wave * 1.6 - phase).cos();
+            let opacity = strength * glow * if dark { 1.0 } else { 0.55 };
+            let color = a.lerp_to_gamma(b, blend).gamma_multiply(opacity);
+            mesh.colored_vertex(rect.lerp_inside(egui::vec2(x, y)), color);
+            if row > 0 && col > 0 {
+                let i = row * (COLS + 1) + col;
+                mesh.add_triangle(i - COLS - 2, i - COLS - 1, i);
+                mesh.add_triangle(i - COLS - 2, i, i - 1);
+            }
+        }
+    }
+    ui.painter().add(mesh);
 }
 
 const FAMILY_FILES: &[(&str, &str, &str, &str)] = &[
@@ -205,7 +306,7 @@ pub fn install_fonts(ctx: &egui::Context) -> Vec<String> {
 }
 
 pub fn apply(ctx: &egui::Context, theme: &Theme) {
-    let p = theme.palette;
+    let p = theme.operator;
     let mut visuals = if theme.is_dark {
         Visuals::dark()
     } else {
@@ -239,7 +340,14 @@ pub fn apply(ctx: &egui::Context, theme: &Theme) {
     visuals.selection.stroke = Stroke::new(1.0, p.blue);
     visuals.hyperlink_color = p.blue;
     visuals.override_text_color = Some(p.text);
-    ctx.set_visuals(visuals);
+    ctx.set_visuals_of(
+        if theme.is_dark {
+            egui::Theme::Dark
+        } else {
+            egui::Theme::Light
+        },
+        visuals,
+    );
 
     for mode in [egui::Theme::Dark, egui::Theme::Light] {
         ctx.style_mut_of(mode, |style| {

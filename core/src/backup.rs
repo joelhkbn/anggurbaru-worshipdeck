@@ -10,10 +10,123 @@ use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use walkdir::WalkDir;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
+
+#[derive(Default)]
+struct Gate {
+    live: AtomicBool,
+    cancelled: AtomicBool,
+}
+
+impl Gate {
+    fn checkpoint(&self) -> AppResult<()> {
+        while self.live.load(Ordering::Acquire) && !self.cancelled.load(Ordering::Acquire) {
+            thread::park_timeout(Duration::from_millis(250));
+        }
+        if self.cancelled.load(Ordering::Acquire) {
+            return Err(AppError::msg("Cadangan otomatis dibatalkan."));
+        }
+        Ok(())
+    }
+
+    fn copy_and_hash(&self, path: &Path, mut out: impl Write) -> AppResult<(String, u64)> {
+        self.checkpoint()?;
+        let mut file = File::open(path)?;
+        let mut hash = Sha256::new();
+        let mut buf = vec![0; 128 * 1024];
+        let mut size = 0;
+        loop {
+            self.checkpoint()?;
+            let n = file.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            hash.update(&buf[..n]);
+            out.write_all(&buf[..n])?;
+            size += n as u64;
+        }
+        Ok((hex::encode(hash.finalize()), size))
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct AutomaticBackup {
+    gate: Arc<Gate>,
+    job: Option<JoinHandle<AppResult<()>>>,
+}
+
+impl AutomaticBackup {
+    pub fn start(&mut self, paths: &DataPaths) -> AppResult<()> {
+        if self.poll()? {
+            return Ok(());
+        }
+        self.gate.cancelled.store(false, Ordering::Release);
+        let gate = self.gate.clone();
+        let paths = paths.clone();
+        self.job = Some(
+            thread::Builder::new()
+                .name("cadangan".into())
+                .spawn(move || {
+                    gate.checkpoint()?;
+                    let mut conn = db::open(&paths.db_path)?;
+                    let settings = crate::settings::load(&conn)?;
+                    if due(&conn, &settings)? {
+                        gate.checkpoint()?;
+                        let path = default_backup_path(&paths, &settings, "auto");
+                        write_backup(&mut conn, &paths, &path, "auto", &gate)?;
+                        gate.checkpoint()?;
+                        prune_auto_backups(&conn, settings.max_backup_count)?;
+                    }
+                    Ok(())
+                })?,
+        );
+        Ok(())
+    }
+
+    pub fn set_live(&self, live: bool) {
+        if self.gate.live.swap(live, Ordering::AcqRel) == live {
+            return;
+        }
+        if !live {
+            if let Some(job) = &self.job {
+                job.thread().unpark();
+            }
+        }
+    }
+
+    pub fn poll(&mut self) -> AppResult<bool> {
+        if self.job.as_ref().is_some_and(|job| job.is_finished()) {
+            self.job
+                .take()
+                .unwrap()
+                .join()
+                .map_err(|_| AppError::msg("Proses cadangan otomatis terhenti."))??;
+        }
+        Ok(self.job.is_some())
+    }
+
+    pub fn cancel(&mut self) {
+        if let Some(job) = self.job.take() {
+            self.gate.cancelled.store(true, Ordering::Release);
+            job.thread().unpark();
+            let _ = job.join();
+        }
+    }
+}
+
+impl Drop for AutomaticBackup {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
 
 const BACKUP_FORMAT_VERSION: u32 = 1;
 const MAX_BACKUP_BYTES: u64 = 8 * 1024 * 1024 * 1024;
@@ -112,7 +225,7 @@ fn relative_slash(base: &Path, path: &Path) -> Option<String> {
     }
 }
 
-fn collect_files(data: &DataPaths) -> AppResult<(Vec<BackupEntry>, Vec<PathBuf>)> {
+fn collect_files(data: &DataPaths, gate: &Gate) -> AppResult<(Vec<BackupEntry>, Vec<PathBuf>)> {
     let mut entries = Vec::new();
     let mut paths = Vec::new();
     let mut total_size = 0u64;
@@ -125,6 +238,7 @@ fn collect_files(data: &DataPaths) -> AppResult<(Vec<BackupEntry>, Vec<PathBuf>)
             continue;
         }
         for entry in WalkDir::new(directory).follow_links(false).into_iter() {
+            gate.checkpoint()?;
             let entry = entry.map_err(|e| AppError::msg(format!("Gagal memindai backup: {e}")))?;
             if entry.file_type().is_symlink() {
                 return Err(AppError::msg(format!(
@@ -153,7 +267,7 @@ fn collect_files(data: &DataPaths) -> AppResult<(Vec<BackupEntry>, Vec<PathBuf>)
                     "Pustaka memiliki lebih dari 20.000 berkas untuk backup.",
                 ));
             }
-            let sha256 = media::hash_file(entry.path()).map_err(AppError::msg)?;
+            let sha256 = String::new();
             entries.push(BackupEntry {
                 path: archive_path,
                 sha256,
@@ -165,12 +279,20 @@ fn collect_files(data: &DataPaths) -> AppResult<(Vec<BackupEntry>, Vec<PathBuf>)
     Ok((entries, paths))
 }
 
-fn snapshot_database(conn: &Connection, target: &Path) -> AppResult<()> {
+fn snapshot_database(conn: &Connection, target: &Path, gate: &Gate) -> AppResult<()> {
     let mut destination = Connection::open(target)?;
     {
         let backup = rusqlite::backup::Backup::new(conn, &mut destination)?;
-        backup.run_to_completion(100, Duration::from_millis(5), None)?;
+        loop {
+            gate.checkpoint()?;
+            match backup.step(128)? {
+                rusqlite::backup::StepResult::Done => break,
+                rusqlite::backup::StepResult::More => thread::yield_now(),
+                _ => thread::sleep(Duration::from_millis(5)),
+            }
+        }
     }
+    gate.checkpoint()?;
     destination.execute_batch("PRAGMA foreign_keys = ON;")?;
     let integrity = db::integrity_issues(&destination)?;
     if !integrity.is_empty() {
@@ -213,6 +335,15 @@ pub fn create_backup(
     target_path: &Path,
     kind: &str,
 ) -> AppResult<BackupRecord> {
+    write_backup(conn, data, target_path, kind, &Gate::default())
+}
+fn write_backup(
+    conn: &mut Connection,
+    data: &DataPaths,
+    target_path: &Path,
+    kind: &str,
+    gate: &Gate,
+) -> AppResult<BackupRecord> {
     let target = target_with_extension(target_path);
     let Some(parent) = target.parent() else {
         return Err(AppError::msg("Folder backup tidak valid."));
@@ -231,30 +362,35 @@ pub fn create_backup(
         .tempdir_in(&data.backups_dir)
         .map_err(|e| AppError::msg(format!("Tidak dapat membuat folder sementara backup: {e}")))?;
     let db_copy = temp_dir.path().join(DB_ENTRY);
-    snapshot_database(conn, &db_copy)?;
-    let db_sha = media::hash_file(&db_copy).map_err(AppError::msg)?;
-    let db_size = fs::metadata(&db_copy)?.len();
+    snapshot_database(conn, &db_copy, gate)?;
+    gate.checkpoint()?;
     let schema_version = db::schema_version(conn)?;
     let created_at = now_iso();
-    let (files, file_paths) = collect_files(data)?;
+    let (mut files, file_paths) = collect_files(data, gate)?;
 
-    let temp_zip = parent.join(format!(".abw-backup-{}.tmp", new_id()));
-    let file = File::create(&temp_zip).map_err(|e| {
-        AppError::msg(format!(
-            "Tidak dapat membuat file backup di {}: {e}",
-            parent.display()
-        ))
-    })?;
-    let mut zip = ZipWriter::new(file);
+    let mut temp_zip = tempfile::Builder::new()
+        .prefix(".abw-backup-")
+        .suffix(".tmp")
+        .tempfile_in(parent)
+        .map_err(|e| {
+            AppError::msg(format!(
+                "Tidak dapat membuat file backup di {}: {e}",
+                parent.display()
+            ))
+        })?;
+    let mut zip = ZipWriter::new(temp_zip.as_file_mut());
     zip.start_file(DB_ENTRY, backup_options(true))
         .map_err(|e| AppError::msg(format!("Gagal menulis database ke backup: {e}")))?;
-    let mut db_file = File::open(&db_copy)?;
-    std::io::copy(&mut db_file, &mut zip)?;
-    for (entry, source) in files.iter().zip(file_paths.iter()) {
+    let (db_sha, db_size) = gate.copy_and_hash(&db_copy, &mut zip)?;
+    for (entry, source) in files.iter_mut().zip(file_paths.iter()) {
+        gate.checkpoint()?;
         zip.start_file(&entry.path, backup_options(false))
             .map_err(|e| AppError::msg(format!("Gagal menulis {} ke backup: {e}", entry.path)))?;
-        let mut input = File::open(source)?;
-        std::io::copy(&mut input, &mut zip)?;
+        let (sha, size) = gate.copy_and_hash(source, &mut zip)?;
+        if entry.size_bytes != size {
+            return Err(AppError::msg("Ukuran berkas berubah selama pencadangan."));
+        }
+        entry.sha256 = sha;
     }
     let manifest = BackupManifest {
         format_version: BACKUP_FORMAT_VERSION,
@@ -274,17 +410,15 @@ pub fn create_backup(
     zip.write_all(serde_json::to_string_pretty(&manifest)?.as_bytes())?;
     zip.finish()
         .map_err(|e| AppError::msg(format!("Gagal menyelesaikan file backup: {e}")))?;
-    if target.exists() {
-        fs::remove_file(&target)?;
-    }
-    fs::rename(&temp_zip, &target).map_err(|e| {
+    let (checksum, size) = gate.copy_and_hash(temp_zip.path(), std::io::sink())?;
+    gate.checkpoint()?;
+    temp_zip.persist(&target).map_err(|e| {
         AppError::msg(format!(
             "Tidak dapat menyimpan backup ke {}: {e}",
             target.display()
         ))
     })?;
-    let size_bytes = fs::metadata(&target)?.len() as i64;
-    let checksum = media::hash_file(&target).map_err(AppError::msg)?;
+    let size_bytes = size as i64;
     let record = BackupRecord {
         id: new_id(),
         path: target.display().to_string(),
@@ -351,8 +485,14 @@ pub fn auto_backup_if_due(
     data: &DataPaths,
     settings: &AppSettings,
 ) -> AppResult<Option<BackupRecord>> {
-    if !settings.backup_auto_daily {
+    if !due(conn, settings)? {
         return Ok(None);
+    }
+    Ok(Some(create_library_backup(conn, data, settings, "auto")?))
+}
+fn due(conn: &Connection, settings: &AppSettings) -> AppResult<bool> {
+    if !settings.backup_auto_daily {
+        return Ok(false);
     }
     let last: Option<String> = conn
         .query_row(
@@ -366,11 +506,11 @@ pub fn auto_backup_if_due(
         if let Ok(date) = chrono::DateTime::parse_from_rfc3339(&last) {
             let age = chrono::Utc::now().signed_duration_since(date.with_timezone(&chrono::Utc));
             if age.num_hours() < 24 {
-                return Ok(None);
+                return Ok(false);
             }
         }
     }
-    Ok(Some(create_library_backup(conn, data, settings, "auto")?))
+    Ok(true)
 }
 
 pub fn export_library(
@@ -831,6 +971,40 @@ mod tests {
         zip.finish().unwrap();
         let error = restore_backup(&mut conn, &paths, path.to_str().unwrap()).unwrap_err();
         assert!(error.to_string().contains("path tidak aman"), "{error}");
+    }
+
+    #[test]
+    fn automatic_worker_pauses_resumes_and_cleans_cancelled_archives() {
+        let (_dir, paths, _, conn) = setup();
+        let mut worker = AutomaticBackup::default();
+        worker.set_live(true);
+        worker.start(&paths).unwrap();
+        worker.start(&paths).unwrap();
+        assert!(worker.poll().unwrap());
+        assert!(list_backups(&conn).unwrap().is_empty());
+        worker.set_live(false);
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while worker.poll().unwrap() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(list_backups(&conn).unwrap().len(), 1);
+        conn.execute("DELETE FROM backup_records", []).unwrap();
+        fs::write(paths.media_dir.join("video.bin"), vec![1; 8 * 1024 * 1024]).unwrap();
+        worker.start(&paths).unwrap();
+        while !fs::read_dir(&paths.backups_dir)
+            .unwrap()
+            .flatten()
+            .any(|e| e.path().extension().is_some_and(|s| s == "tmp"))
+        {
+            assert!(worker.poll().unwrap() && std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        worker.set_live(true);
+        worker.cancel();
+        assert!(!worker.poll().unwrap());
+        assert!(list_backups(&conn).unwrap().is_empty());
+        assert_eq!(fs::read_dir(&paths.backups_dir).unwrap().count(), 1);
     }
 
     #[test]

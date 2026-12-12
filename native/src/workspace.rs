@@ -12,15 +12,12 @@ use eframe::egui::{
     Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2,
 };
 use worship_core::models::{BibleVersionSummary, ScheduleItem, ScriptureResult};
+use worship_core::presentation::is_resource_preview_id;
 use worship_core::presentation::OutputMode;
-use worship_core::presentation::{
-    is_resource_preview_id, resource_media_preview_id, resource_scripture_preview_id,
-    resource_song_preview_id,
-};
 use worship_core::scripture::BibleChapterView;
 
 pub fn draw(app: &mut NativeApp, ui: &mut Ui) {
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     let epoch = app.layout_epoch;
     let locked = app.settings.layout_locked;
     egui::Panel::top("chrome")
@@ -29,7 +26,16 @@ pub fn draw(app: &mut NativeApp, ui: &mut Ui) {
                 .fill(p.bg)
                 .inner_margin(Margin::symmetric(10, 4)),
         )
-        .show(ui, |ui| draw_chrome(app, ui));
+        .show(ui, |ui| {
+            let rect = ui.max_rect().expand2(egui::vec2(10.0, 4.0));
+            theme::paint_gradient(
+                ui,
+                Rect::from_min_size(rect.min, egui::vec2(rect.width(), 82.0)),
+                &app.settings,
+                0.43,
+            );
+            draw_chrome(app, ui);
+        });
     egui::Panel::bottom("status")
         .exact_size(27.0)
         .frame(
@@ -38,7 +44,15 @@ pub fn draw(app: &mut NativeApp, ui: &mut Ui) {
                 .stroke(Stroke::new(1.0, p.border_soft))
                 .inner_margin(Margin::symmetric(10, 2)),
         )
-        .show(ui, |ui| draw_status(app, ui));
+        .show(ui, |ui| {
+            theme::paint_gradient(
+                ui,
+                ui.max_rect().expand2(egui::vec2(10.0, 2.0)),
+                &app.settings,
+                0.24,
+            );
+            draw_status(app, ui);
+        });
     egui::Panel::left(egui::Id::unique(("workspace-left", epoch)))
         .resizable(!locked)
         .show_separator_line(true)
@@ -51,19 +65,23 @@ pub fn draw(app: &mut NativeApp, ui: &mut Ui) {
                 .stroke(Stroke::new(1.0, p.border_soft)),
         )
         .show(ui, |ui| draw_left(app, ui));
-    egui::Panel::right(egui::Id::unique(("workspace-live", epoch)))
+    let live_width = (ui.available_width() * 0.49).clamp(340.0, 560.0);
+    egui::Panel::right(egui::Id::unique(("workspace-live-wide", epoch)))
         .resizable(!locked)
         .show_separator_line(true)
-        .default_size(340.0)
+        .default_size(live_width)
         .min_size(300.0)
-        .max_size(500.0)
+        .max_size((ui.available_width() - 280.0).clamp(340.0, 650.0))
         .frame(
             Frame::NONE
                 .fill(p.panel)
                 .stroke(Stroke::new(1.0, p.border_soft))
                 .inner_margin(Margin::same(10)),
         )
-        .show(ui, |ui| draw_live(app, ui));
+        .show(ui, |ui| {
+            theme::paint_gradient(ui, ui.max_rect().expand(9.0), &app.settings, 0.10);
+            draw_live(app, ui);
+        });
     egui::CentralPanel::default()
         .frame(
             Frame::NONE
@@ -71,23 +89,18 @@ pub fn draw(app: &mut NativeApp, ui: &mut Ui) {
                 .stroke(Stroke::new(1.0, p.border_soft))
                 .inner_margin(Margin::same(10)),
         )
-        .show(ui, |ui| draw_preview(app, ui));
+        .show(ui, |ui| {
+            theme::paint_gradient(ui, ui.max_rect().expand(9.0), &app.settings, 0.12);
+            draw_preview(app, ui);
+        });
 }
 
 fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     ui.horizontal(|ui| {
         ui.style_mut().visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
         ui.style_mut().visuals.widgets.inactive.bg_fill = Color32::TRANSPARENT;
         ui.style_mut().visuals.widgets.inactive.bg_stroke = Stroke::NONE;
-        ui.label(
-            RichText::new("◆ ANGGUR BARU")
-                .strong()
-                .color(p.accent)
-                .size(13.0),
-        );
-        ui.add_space(6.0);
-        ui.separator();
         ui.menu_button("Berkas", |ui| {
             if ui.button("Jadwal baru…").clicked() {
                 app.dialog = Dialog::NewSchedule(NewScheduleForm {
@@ -277,7 +290,7 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
                 .disabled_hint(NEED_SCHEDULE)
                 .clicked()
             {
-                app.live_browser_tab = LiveBrowserTab::Media;
+                app.resource_tab = ResourceTab::Media;
                 ui.close();
             }
             if ui
@@ -499,12 +512,15 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
                 ui.close();
             }
             if ui.button("Buka katalog media").clicked() {
-                app.live_browser_tab = LiveBrowserTab::Media;
+                app.resource_tab = ResourceTab::Media;
                 ui.close();
             }
         });
         ui.menu_button("Live", |ui| {
-            let has_live = app.control.as_ref().is_some_and(|c| c.live.is_some());
+            let live = app.control.as_ref().and_then(|c| c.live.as_ref());
+            let has_live = live.is_some();
+            let can_advance = live.is_some_and(|v| v.slide_index + 1 < v.slide_count);
+            let can_return = live.is_some_and(|v| v.slide_index > 0);
             let can_go_live = app.control.as_ref().is_some_and(|c| c.can_go_live);
             if ui
                 .add_enabled(can_go_live, Button::new("Go Live"))
@@ -524,16 +540,16 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
             }
             ui.separator();
             if ui
-                .add_enabled(has_live, Button::new("Slide berikutnya"))
-                .disabled_hint(NEED_LIVE)
+                .add_enabled(can_advance, Button::new("Slide berikutnya"))
+                .disabled_hint("Tidak ada slide berikutnya di Live.")
                 .clicked()
             {
                 app.request(AppAction::NextSlide);
                 ui.close();
             }
             if ui
-                .add_enabled(has_live, Button::new("Slide sebelumnya"))
-                .disabled_hint(NEED_LIVE)
+                .add_enabled(can_return, Button::new("Slide sebelumnya"))
+                .disabled_hint("Tidak ada slide sebelumnya di Live.")
                 .clicked()
             {
                 app.request(AppAction::PreviousSlide);
@@ -549,7 +565,7 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
                 ui.close();
             }
             if ui
-                .add_enabled(has_live, Button::new("Clear text"))
+                .add_enabled(has_live, Button::new("Clear"))
                 .disabled_hint(NEED_LIVE)
                 .clicked()
             {
@@ -636,6 +652,13 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
             }
         });
         ui.menu_button("Bantuan", |ui| {
+            if ui.button("Panduan").clicked() {
+                app.dialog = Dialog::Guide {
+                    query: String::new(),
+                    selected: 0,
+                };
+                ui.close();
+            }
             if ui.button("Pintasan papan tuts…").clicked() {
                 app.dialog = Dialog::Shortcuts;
                 ui.close();
@@ -645,18 +668,11 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
                 ui.close();
             }
         });
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(
-                RichText::new(chrono::Local::now().format("%H:%M").to_string())
-                    .monospace()
-                    .color(p.muted),
-            );
-            ui.label(RichText::new("ANGGUR BARU 2.0").small().color(p.faint));
-        });
     });
-    ui.add_space(3.0);
     ui.horizontal(|ui| {
-        if toolbar_button(ui, "▦", "Jadwal baru", true, "").clicked() {
+        ui.spacing_mut().item_spacing.x = 5.0;
+        ui.spacing_mut().button_padding.x = 7.0;
+        if toolbar_button(ui, "Baru", "Jadwal baru", true, "").clicked() {
             app.dialog = Dialog::NewSchedule(NewScheduleForm {
                 title: default_schedule_title(),
                 service_date: default_service_date(),
@@ -664,13 +680,13 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
                 notes: String::new(),
             });
         }
-        if toolbar_button(ui, "▤", "Buka jadwal", true, "").clicked() {
+        if toolbar_button(ui, "Buka", "Buka jadwal", true, "").clicked() {
             app.dirty_schedules = true;
             app.dialog = Dialog::Schedules;
         }
         if toolbar_button(
             ui,
-            "⤓",
+            "Simpan",
             "Simpan jadwal (Ctrl+S)",
             app.schedule.is_some(),
             NEED_SCHEDULE,
@@ -680,62 +696,8 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
             app.request(AppAction::SaveSchedule);
         }
         ui.separator();
-        if toolbar_button(
-            ui,
-            "♪",
-            "Tambah lagu terpilih ke jadwal",
-            app.schedule.is_some() && app.selected_song_id.is_some(),
-            if app.schedule.is_some() {
-                "Pilih lagu di katalog dulu."
-            } else {
-                NEED_SCHEDULE
-            },
-        )
-        .clicked()
-        {
-            app.resource_tab = ResourceTab::Songs;
-            if let Some(id) = app.selected_song_id.clone() {
-                app.request(AppAction::AddSong(id));
-            }
-        }
-        if toolbar_button(
-            ui,
-            "✝",
-            "Buka Alkitab / tambah ayat",
-            app.schedule.is_some(),
-            NEED_SCHEDULE,
-        )
-        .clicked()
-        {
-            app.resource_tab = ResourceTab::Scriptures;
-        }
-        if toolbar_button(
-            ui,
-            "▶",
-            "Buka browser Media",
-            app.schedule.is_some(),
-            NEED_SCHEDULE,
-        )
-        .clicked()
-        {
-            app.live_browser_tab = LiveBrowserTab::Media;
-        }
-        if toolbar_button(
-            ui,
-            "✓",
-            "Periksa konsistensi jadwal",
-            app.schedule.is_some(),
-            NEED_SCHEDULE,
-        )
-        .clicked()
-        {
-            app.request(AppAction::CheckSchedule);
-        }
-        if toolbar_button(ui, "!", "Pusat alert", true, "").clicked() {
+        if toolbar_button(ui, "Alert", "Pusat alert", true, "").clicked() {
             app.open_alert_center();
-        }
-        if toolbar_button(ui, "▧", "Buka browser Latar", true, "").clicked() {
-            app.live_browser_tab = LiveBrowserTab::Backgrounds;
         }
         ui.separator();
         if toolbar_button(ui, "⚙", "Pengaturan", true, "").clicked() {
@@ -770,17 +732,19 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
                 }));
             }
             let can_go_live = app.control.as_ref().is_some_and(|c| c.can_go_live);
+            draw_transition_menu(app, ui);
+            let (live_label, live_action, live_enabled) = primary_live_control(live, can_go_live);
             // A disabled button must not keep the accent fill, or it still looks
             // clickable while doing nothing.
-            let (go_fill, go_text) = if can_go_live {
-                (app.theme.palette.accent, Color32::BLACK)
+            let (go_fill, go_text) = if live_enabled {
+                (app.theme.operator.accent, app.theme.operator.on_accent)
             } else {
-                (app.theme.palette.panel_alt, app.theme.palette.muted)
+                (app.theme.operator.panel_alt, app.theme.operator.muted)
             };
             if ui
                 .add_enabled(
-                    can_go_live,
-                    Button::new(RichText::new("GO LIVE").strong().color(go_text))
+                    live_enabled,
+                    Button::new(RichText::new(live_label).strong().color(go_text))
                         .fill(go_fill)
                         .corner_radius(4.0),
                 )
@@ -788,10 +752,81 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
                 .disabled_hint("Belum ada item siap di Preview. Pilih item jadwal atau ayat dulu.")
                 .clicked()
             {
-                app.request(AppAction::GoLive);
+                app.request(live_action);
             }
         });
     });
+}
+
+fn quick_fade_duration(duration: u32) -> u32 {
+    duration.clamp(100, 1500)
+}
+
+fn draw_transition_menu(app: &mut NativeApp, ui: &mut Ui) {
+    let mut settings = app.settings.clone();
+    let transition = &mut settings.transition;
+    let mut save = false;
+    let label = if transition.kind == "fade" {
+        "Transisi: Fade"
+    } else {
+        "Transisi: Cut"
+    };
+    ui.menu_button(label, |ui| {
+        save |= ui
+            .selectable_value(&mut transition.kind, "cut".into(), "Cut")
+            .changed();
+        if ui
+            .selectable_value(&mut transition.kind, "fade".into(), "Fade")
+            .changed()
+        {
+            transition.duration_ms = if transition.duration_ms == 0 {
+                350
+            } else {
+                quick_fade_duration(transition.duration_ms)
+            };
+            save = true;
+        }
+        let mut duration = quick_fade_duration(transition.duration_ms);
+        ui.horizontal(|ui| {
+            ui.label("Cepat");
+            let response = ui.add_enabled(
+                transition.kind == "fade",
+                egui::Slider::new(&mut duration, 100..=1500).suffix(" ms"),
+            );
+            if response.changed() {
+                transition.duration_ms = duration;
+                save = true;
+            }
+            ui.label("Lambat");
+        });
+    });
+    if save {
+        app.request(AppAction::SaveTransition(settings.transition));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn quick_fade_speed_stays_in_the_operator_range() {
+    assert_eq!(quick_fade_duration(0), 100);
+    assert_eq!(quick_fade_duration(450), 450);
+    assert_eq!(quick_fade_duration(5000), 1500);
+}
+
+fn primary_live_control(_has_live: bool, can_go_live: bool) -> (&'static str, AppAction, bool) {
+    ("GO LIVE", AppAction::GoLive, can_go_live)
+}
+
+#[cfg(test)]
+#[test]
+fn go_live_always_uses_preview_even_when_a_show_is_active() {
+    let (label, action, enabled) = primary_live_control(true, true);
+    assert_eq!(label, "GO LIVE");
+    assert!(matches!(action, AppAction::GoLive) && enabled);
+    assert!(!primary_live_control(true, false).2);
+    let (_, action, enabled) = primary_live_control(false, true);
+    assert!(matches!(action, AppAction::GoLive) && enabled);
+    assert!(!primary_live_control(false, false).2);
 }
 
 fn toolbar_button(
@@ -803,25 +838,22 @@ fn toolbar_button(
 ) -> egui::Response {
     ui.add_enabled(
         enabled,
-        Button::new(RichText::new(icon).size(15.0))
-            .min_size(Vec2::new(28.0, 24.0))
-            .frame(false),
+        Button::new(RichText::new(icon).size(if icon.chars().count() == 1 {
+            15.0
+        } else {
+            12.5
+        }))
+        .min_size(Vec2::new(27.0, 26.0))
+        .corner_radius(5.0),
     )
     .on_hover_text(tooltip)
     .disabled_hint(disabled_reason)
 }
 
 fn mode_button(ui: &mut Ui, label: &str, active: bool, enabled: bool) -> egui::Response {
-    let fill = if active {
-        Color32::from_rgb(0x7a, 0x2d, 0x24)
-    } else {
-        Color32::TRANSPARENT
-    };
     ui.add_enabled(
         enabled,
-        Button::new(RichText::new(label).size(12.0))
-            .fill(fill)
-            .stroke(Stroke::new(1.0, Color32::TRANSPARENT)),
+        Button::new(RichText::new(label).size(12.0)).selected(active),
     )
     .on_hover_text(match label {
         "Black" => "Blackout: layar audiens hitam, media Live dijeda (Ctrl+B)",
@@ -840,7 +872,7 @@ fn open_settings(app: &mut NativeApp) {
 }
 
 fn draw_left(app: &mut NativeApp, ui: &mut Ui) {
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     let locked = app.settings.layout_locked;
     let epoch = app.layout_epoch;
     let total = ui.available_height();
@@ -858,7 +890,10 @@ fn draw_left(app: &mut NativeApp, ui: &mut Ui) {
                     .stroke(Stroke::new(1.0, p.border_soft))
                     .inner_margin(Margin::same(8)),
             )
-            .show(ui, |ui| draw_schedule(app, ui));
+            .show(ui, |ui| {
+                theme::paint_gradient(ui, ui.max_rect().expand(7.0), &app.settings, 0.13);
+                draw_schedule(app, ui);
+            });
         egui::CentralPanel::default()
             .frame(
                 Frame::NONE
@@ -866,128 +901,40 @@ fn draw_left(app: &mut NativeApp, ui: &mut Ui) {
                     .stroke(Stroke::new(1.0, p.border_soft))
                     .inner_margin(Margin::same(8)),
             )
-            .show(ui, |ui| draw_resources(app, ui));
+            .show(ui, |ui| {
+                theme::paint_gradient(ui, ui.max_rect().expand(7.0), &app.settings, 0.10);
+                draw_resources(app, ui);
+            });
     });
 }
 
 fn draw_schedule(app: &mut NativeApp, ui: &mut Ui) {
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     ui.horizontal(|ui| {
         ui.label(RichText::new("JADWAL").small().strong().color(p.accent));
-        let schedule_info = app.schedule.as_ref().map(|schedule| {
-            (
-                truncate(&schedule.title, 18),
-                schedule.title.clone(),
-                schedule.is_draft,
-            )
-        });
-        if let Some((short_title, full_title, draft)) = schedule_info {
-            ui.add_space(4.0);
-            ui.label(RichText::new(short_title).strong().color(p.text))
-                .on_hover_text(full_title);
-            let saved = ui
-                .add(
-                    egui::Label::new(
-                        RichText::new(if draft {
-                            "● Belum disimpan"
-                        } else {
-                            "✓ Tersimpan"
-                        })
-                        .size(9.5)
-                        .color(if draft { p.warning } else { p.ok }),
-                    )
-                    .sense(Sense::click()),
+        if let Some(schedule) = &app.schedule {
+            let draft = schedule.is_draft;
+            let title_width = (ui.available_width() - if draft { 42.0 } else { 0.0 }).max(32.0);
+            let info = ui
+                .add_sized(
+                    [title_width, 22.0],
+                    egui::Label::new(RichText::new(&schedule.title).strong())
+                        .truncate()
+                        .sense(Sense::click()),
                 )
-                .on_hover_text(if draft {
-                    "Klik untuk menyimpan jadwal (Ctrl+S)"
-                } else {
-                    "Jadwal sudah ditandai tersimpan"
-                });
-            if draft && saved.clicked() {
-                app.request(AppAction::SaveSchedule);
+                .on_hover_text(format!("{}\nInfo Jadwal", schedule.title));
+            if draft {
+                ui.label(RichText::new("Draf").small().color(p.warning));
             }
-        }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ui
-                .add_enabled(
-                    app.schedule.is_some(),
-                    Button::new(RichText::new("+").size(15.0)).frame(false),
-                )
-                .on_hover_text("Tambah resource ke jadwal")
-                .disabled_hint(NEED_SCHEDULE)
-                .clicked()
-            {
-                app.resource_tab = ResourceTab::Songs;
-            }
-            if ui
-                .add_enabled(
-                    app.schedule.is_some(),
-                    Button::new(RichText::new("✓").size(12.0)).frame(false),
-                )
-                .on_hover_text("Periksa konsistensi jadwal")
-                .disabled_hint(NEED_SCHEDULE)
-                .clicked()
-            {
-                app.request(AppAction::CheckSchedule);
-            }
-            if ui
-                .add_enabled(
-                    app.schedule.is_some(),
-                    Button::new(RichText::new("i").size(12.0)).frame(false),
-                )
-                .on_hover_text("Info jadwal")
-                .disabled_hint(NEED_SCHEDULE)
-                .clicked()
-            {
+            if info.clicked() {
                 app.open_schedule_info();
             }
-            if ui
-                .add_enabled(
-                    app.selected_item_id.is_some(),
-                    Button::new(RichText::new("▶").size(12.0)).frame(false),
-                )
-                .on_hover_text("Muat item terpilih ke Preview")
-                .disabled_hint(NEED_ITEM)
-                .clicked()
-            {
-                if let Some(id) = app.selected_item_id.clone() {
-                    app.request(AppAction::PreviewItem(id));
-                }
-            }
-        });
+        }
     });
     ui.add_space(4.0);
     let Some(schedule) = app.schedule.clone() else {
-        ui.add_space(26.0);
-        ui.vertical_centered(|ui| {
-            ui.label(
-                RichText::new("Belum ada jadwal terbuka")
-                    .size(15.0)
-                    .color(p.muted),
-            );
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new("Buat jadwal baru atau buka jadwal yang sudah ada.")
-                    .small()
-                    .color(p.faint),
-            );
-            ui.add_space(12.0);
-            if ui.button("Buat jadwal baru").clicked() {
-                app.dialog = Dialog::NewSchedule(NewScheduleForm {
-                    title: default_schedule_title(),
-                    service_date: default_service_date(),
-                    operator: String::new(),
-                    notes: String::new(),
-                });
-            }
-            if ui.button("Buka jadwal").clicked() {
-                app.dirty_schedules = true;
-                app.dialog = Dialog::Schedules;
-            }
-        });
         return;
     };
-
     if let Some(primary) = app.selected_item_id.clone() {
         if !app.schedule_selection.contains(&primary) {
             app.schedule_selection = vec![primary.clone()];
@@ -1009,17 +956,6 @@ fn draw_schedule(app: &mut NativeApp, ui: &mut Ui) {
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            if schedule.items.is_empty() {
-                ui.add_space(30.0);
-                ui.vertical_centered(|ui| {
-                    ui.label(RichText::new("Jadwal ini kosong").color(p.muted));
-                    ui.label(
-                        RichText::new("Tambahkan lagu, ayat, atau media dari katalog di bawah.")
-                            .small()
-                            .color(p.faint),
-                    );
-                });
-            }
             let width = ui.available_width();
             for (index, item) in schedule.items.iter().enumerate() {
                 let multi_active = app.schedule_selection.len() > 1;
@@ -1031,7 +967,7 @@ fn draw_schedule(app: &mut NativeApp, ui: &mut Ui) {
                 let is_live = live_id.as_deref() == Some(item.id.as_str());
                 let is_preview = preview_id.as_deref() == Some(item.id.as_str());
                 let (rect, response) =
-                    ui.allocate_exact_size(Vec2::new(width, 50.0), Sense::click());
+                    ui.allocate_exact_size(Vec2::new(width, 41.0), Sense::click());
                 if app.schedule_scroll_to.as_deref() == Some(item.id.as_str()) {
                     response.scroll_to_me(Some(Align::Center));
                     app.schedule_scroll_to = None;
@@ -1077,7 +1013,7 @@ fn draw_schedule(app: &mut NativeApp, ui: &mut Ui) {
                         ui,
                         item.snapshot.title(),
                         FontId::new(13.0, FontFamily::Proportional),
-                        rect.width() - 62.0,
+                        rect.width() - 100.0,
                     ),
                     FontId::new(13.0, FontFamily::Proportional),
                     p.text,
@@ -1091,13 +1027,13 @@ fn draw_schedule(app: &mut NativeApp, ui: &mut Ui) {
                     subtitle.push_str(" • catatan");
                 }
                 ui.painter().text(
-                    Pos2::new(rect.left() + 44.0, rect.center().y + 13.0),
+                    Pos2::new(rect.left() + 44.0, rect.center().y + 9.0),
                     Align2::LEFT_CENTER,
                     fit_text(
                         ui,
                         &subtitle,
                         FontId::new(10.5, FontFamily::Proportional),
-                        rect.width() - 62.0,
+                        rect.width() - 100.0,
                     ),
                     FontId::new(10.5, FontFamily::Proportional),
                     if attention { p.warning } else { p.muted },
@@ -1253,23 +1189,20 @@ fn draw_schedule(app: &mut NativeApp, ui: &mut Ui) {
 }
 
 fn draw_resources(app: &mut NativeApp, ui: &mut Ui) {
-    let p = app.theme.palette;
-    let count = match app.resource_tab {
-        ResourceTab::Songs => app.songs.len(),
-        ResourceTab::Scriptures => app.bible_versions.len(),
-    };
+    let p = app.theme.operator;
     let mut requested: Option<ResourceTab> = None;
     ui.horizontal(|ui| {
-        let tab_width = ((ui.available_width() - 64.0) / 2.0).max(64.0);
+        let tab_width = ((ui.available_width() - 2.0 * ui.spacing().item_spacing.x) / 3.0).floor();
         for (tab, label) in [
             (ResourceTab::Songs, "Lagu"),
             (ResourceTab::Scriptures, "Alkitab"),
+            (ResourceTab::Media, "Media"),
         ] {
             let selected = app.resource_tab == tab;
             let response = ui.add_sized(
                 [tab_width, 23.0],
                 Button::new(RichText::new(label).size(12.0).color(if selected {
-                    Color32::BLACK
+                    p.on_accent
                 } else {
                     p.muted
                 }))
@@ -1281,9 +1214,6 @@ fn draw_resources(app: &mut NativeApp, ui: &mut Ui) {
                 requested = Some(tab);
             }
         }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(RichText::new(format!("{count}")).size(10.0).color(p.faint));
-        });
     });
     if let Some(tab) = requested {
         app.resource_tab = tab;
@@ -1292,11 +1222,24 @@ fn draw_resources(app: &mut NativeApp, ui: &mut Ui) {
     match app.resource_tab {
         ResourceTab::Songs => draw_songs(app, ui),
         ResourceTab::Scriptures => draw_scriptures(app, ui),
+        ResourceTab::Media => draw_media_grid(app, ui),
     }
 }
 
+fn song_row_action(id: &str, clicked: bool) -> Option<AppAction> {
+    clicked.then(|| AppAction::PreviewSong(id.to_owned()))
+}
+
+#[test]
+fn clicking_a_song_row_previews_the_exact_song() {
+    assert!(
+        matches!(song_row_action("lagu-b", true), Some(AppAction::PreviewSong(id)) if id == "lagu-b")
+    );
+    assert!(song_row_action("lagu-b", false).is_none());
+}
+
 fn draw_songs(app: &mut NativeApp, ui: &mut Ui) {
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     ui.horizontal(|ui| {
         if ui
             .add(Button::new(RichText::new("+ Baru").size(11.0)).frame(false))
@@ -1399,22 +1342,18 @@ fn draw_songs(app: &mut NativeApp, ui: &mut Ui) {
         });
 
     let songs = app.songs.clone();
-    let mut selected: Option<String> = None;
+    let mut preview = None;
     let mut add: Option<String> = None;
-    let mut preview_double: Option<String> = None;
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
             if songs.is_empty() {
                 ui.add_space(16.0);
                 ui.vertical_centered(|ui| {
-                    ui.label(RichText::new("Belum ada lagu").color(p.muted));
-                    ui.label(
-                        RichText::new("Impor lagu atau buat lagu baru dari menu Lagu.")
-                            .small()
-                            .color(p.faint),
-                    );
-                    ui.add_space(6.0);
+                    if !app.song_search.trim().is_empty() || app.favorites_only {
+                        ui.label(RichText::new("Tidak ditemukan").color(p.muted));
+                        return;
+                    }
                     if ui.button("Impor dari EasyWorship 2009…").clicked() {
                         app.dialog = Dialog::EasyWorshipImport(EasyWorshipImportForm::new());
                     }
@@ -1422,8 +1361,17 @@ fn draw_songs(app: &mut NativeApp, ui: &mut Ui) {
             }
             for song in &songs {
                 let is_selected = app.selected_song_id.as_deref() == Some(song.id.as_str());
-                let (rect, response) =
-                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 43.0), Sense::click());
+                let (rect, response) = ui.allocate_exact_size(
+                    Vec2::new(
+                        ui.available_width(),
+                        if song.author.as_deref().unwrap_or_default().trim().is_empty() {
+                            30.0
+                        } else {
+                            43.0
+                        },
+                    ),
+                    Sense::click(),
+                );
                 if is_selected {
                     ui.painter()
                         .rect_filled(rect, CornerRadius::same(4), p.selection);
@@ -1432,8 +1380,8 @@ fn draw_songs(app: &mut NativeApp, ui: &mut Ui) {
                         .rect_filled(rect, CornerRadius::same(4), p.panel_alt);
                 }
                 ui.painter().text(
-                    Pos2::new(rect.left() + 8.0, rect.center().y - 2.0),
-                    Align2::LEFT_BOTTOM,
+                    Pos2::new(rect.left() + 8.0, rect.top() + 15.0),
+                    Align2::LEFT_CENTER,
                     fit_text(
                         ui,
                         &song.title,
@@ -1443,7 +1391,7 @@ fn draw_songs(app: &mut NativeApp, ui: &mut Ui) {
                     FontId::new(12.5, FontFamily::Proportional),
                     p.text,
                 );
-                let author = song.author.as_deref().unwrap_or("Tanpa penulis");
+                let author = song.author.as_deref().unwrap_or_default();
                 ui.painter().text(
                     Pos2::new(rect.left() + 8.0, rect.center().y + 12.0),
                     Align2::LEFT_CENTER,
@@ -1467,12 +1415,8 @@ fn draw_songs(app: &mut NativeApp, ui: &mut Ui) {
                     FontId::new(13.0, FontFamily::Proportional),
                     if song.favorite { p.accent } else { p.faint },
                 );
-                if response.clicked() {
-                    selected = Some(song.id.clone());
-                }
-                if response.double_clicked() {
-                    selected = Some(song.id.clone());
-                    preview_double = Some(song.id.clone());
+                if let Some(action) = song_row_action(&song.id, response.clicked()) {
+                    preview = Some(action);
                 }
                 response.context_menu(|ui| {
                     if ui.button("Tambah ke jadwal").clicked() {
@@ -1482,27 +1426,11 @@ fn draw_songs(app: &mut NativeApp, ui: &mut Ui) {
                 });
             }
         });
-    if let Some(id) = selected {
-        app.selected_song_id = Some(id);
+    if let Some(action) = preview {
+        app.request(action);
     }
     if let Some(id) = add {
         app.request(AppAction::AddSong(id));
-    }
-    if let Some(id) = preview_double {
-        let current = app
-            .control
-            .as_ref()
-            .and_then(|control| control.preview.as_ref())
-            .map(|view| view.item_id.clone());
-        let go_live = current.as_deref() == Some(resource_song_preview_id(&id).as_str());
-        let key = format!("song:{id}");
-        if go_live || app.allow_resource_double_click(&key) {
-            app.request(if go_live {
-                AppAction::GoLive
-            } else {
-                AppAction::PreviewSong(id)
-            });
-        }
     }
 }
 
@@ -1519,7 +1447,7 @@ fn draw_scriptures(app: &mut NativeApp, ui: &mut Ui) {
 }
 
 fn draw_scripture_body(app: &mut NativeApp, ui: &mut Ui) {
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     if app.bible_versions.is_empty() {
         egui::ScrollArea::vertical()
             .id_salt("scripture-empty")
@@ -1527,13 +1455,6 @@ fn draw_scripture_body(app: &mut NativeApp, ui: &mut Ui) {
             .show(ui, |ui| {
                 ui.add_space(16.0);
                 ui.vertical_centered(|ui| {
-                    ui.label(RichText::new("Belum ada versi Alkitab").color(p.muted));
-                    ui.label(
-                        RichText::new("Impor paket AYT/WEB bawaan atau berkas JSON berlisensi.")
-                            .small()
-                            .color(p.faint),
-                    );
-                    ui.add_space(8.0);
                     if platform::bundled_bible_path("AYT").is_some()
                         && ui.button("Impor AYT (Indonesia)").clicked()
                     {
@@ -1743,13 +1664,6 @@ fn draw_scripture_body(app: &mut NativeApp, ui: &mut Ui) {
         {
             nav = 1;
         }
-        if view.query.is_some() {
-            ui.label(
-                RichText::new("• kata kunci disorot")
-                    .size(9.0)
-                    .color(p.muted),
-            );
-        }
     });
     if nav != 0 {
         app.navigate_scripture_chapter(nav);
@@ -1808,7 +1722,7 @@ fn draw_scripture_body(app: &mut NativeApp, ui: &mut Ui) {
 }
 
 fn draw_scripture_dock(app: &mut NativeApp, ui: &mut Ui) {
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     let mut search_changed = false;
     let mut submit = false;
     let mut jump = None;
@@ -1901,7 +1815,7 @@ fn draw_scripture_dock(app: &mut NativeApp, ui: &mut Ui) {
             .add_enabled(
                 has_result,
                 Button::new(RichText::new("Pratinjau").size(11.0).color(if has_result {
-                    Color32::BLACK
+                    p.on_accent
                 } else {
                     p.faint
                 }))
@@ -2019,6 +1933,19 @@ fn bible_attribution_line(ui: &mut Ui, version: &BibleVersionSummary, p: &theme:
     });
 }
 
+fn bible_verse_click_action(clicked: bool) -> Option<AppAction> {
+    clicked.then_some(AppAction::PreviewScripture)
+}
+
+#[test]
+fn clicking_a_bible_verse_requests_preview() {
+    assert!(matches!(
+        bible_verse_click_action(true),
+        Some(AppAction::PreviewScripture)
+    ));
+    assert!(bible_verse_click_action(false).is_none());
+}
+
 fn draw_bible_chapter(
     app: &mut NativeApp,
     ui: &mut Ui,
@@ -2027,14 +1954,8 @@ fn draw_bible_chapter(
 ) {
     let selected = app.scripture_selected.clone();
     let scroll_to = app.scripture_scroll_to.take();
-    let current_preview_id = app
-        .control
-        .as_ref()
-        .and_then(|control| control.preview.as_ref())
-        .map(|preview| preview.item_id.clone());
     let modifiers = ui.input(|input| input.modifiers);
     let mut clicked: Option<(i64, bool, bool)> = None;
-    let mut activate: Option<i64> = None;
     let mut scrolled = false;
     for verse in &view.verses {
         let is_selected = selected.contains(&verse.verse);
@@ -2052,11 +1973,13 @@ fn draw_bible_chapter(
                         Vec2::new(22.0, 15.0),
                         Layout::top_down(Align::RIGHT),
                         |ui| {
-                            ui.label(
+                            if ui.add(egui::Label::new(
                                 RichText::new(verse.verse.to_string())
                                     .size(9.0)
                                     .color(if is_selected { p.accent } else { p.faint }),
-                            );
+                            ).sense(Sense::click())).clicked() {
+                                clicked = Some((verse.verse, modifiers.shift, modifiers.command));
+                            }
                         },
                     );
                     // Compute the wrap width from the space that is actually left
@@ -2073,15 +1996,12 @@ fn draw_bible_chapter(
                         width,
                     );
                     let response = ui
-                        .add(egui::Label::new(job).wrap().selectable(true))
+                        .add(egui::Label::new(job).wrap().selectable(true).sense(Sense::click()))
                         .on_hover_text(
-                            "Klik: pilih ayat · klik ayat bersebelahan: gabung \
-                             (mis. 1-2) · Shift+klik: rentang · Ctrl+klik: tambah/hapus · \
-                             klik dua kali: Pratinjau, sekali lagi: Live",
+                            "Klik: pilih dan tampilkan di Preview · klik ayat bersebelahan: gabung · \
+                             Shift+klik: rentang · Ctrl+klik: tambah/hapus · F5: tayangkan",
                         );
-                    if response.double_clicked() {
-                        activate = Some(verse.verse);
-                    } else if response.clicked() {
+                    if response.clicked() {
                         clicked = Some((verse.verse, modifiers.shift, modifiers.command));
                     }
                     if scroll_to == Some(verse.verse) && !scrolled {
@@ -2094,19 +2014,8 @@ fn draw_bible_chapter(
     }
     if let Some((verse, extend, toggle)) = clicked {
         app.scripture_click_verse(verse, extend, toggle);
-    }
-    if let Some(verse) = activate {
-        app.activate_scripture_verse(verse);
-        if let Some(result) = app.scripture_result.clone() {
-            let key = resource_scripture_preview_id(&result.version_id, &result.reference);
-            let go_live = current_preview_id.as_deref() == Some(key.as_str());
-            if go_live || app.allow_resource_double_click(&key) {
-                app.request(if go_live {
-                    AppAction::GoLive
-                } else {
-                    AppAction::PreviewScripture
-                });
-            }
+        if let Some(action) = bible_verse_click_action(app.scripture_result.is_some()) {
+            app.request(action);
         }
     }
     app.scripture_scroll_to = None;
@@ -2227,13 +2136,200 @@ fn import_bundled_bible(app: &mut NativeApp, code: &str) {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SlideDisplay {
+    Grid,
+    Full,
+    Summary,
+}
+
+impl SlideDisplay {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Grid => "Grid",
+            Self::Full => "Full",
+            Self::Summary => "Summary",
+        }
+    }
+
+    fn rows(self, width: f32) -> (usize, usize) {
+        match self {
+            Self::Grid => (live_slide_columns(width), 1),
+            Self::Full => (1, usize::MAX),
+            Self::Summary => (1, 1),
+        }
+    }
+}
+
+fn slide_display_menu(ui: &mut Ui, display: &mut SlideDisplay) {
+    ui.menu_button(format!("⚙ {}", display.label()), |ui| {
+        for choice in [
+            SlideDisplay::Grid,
+            SlideDisplay::Full,
+            SlideDisplay::Summary,
+        ] {
+            if ui
+                .selectable_value(display, choice, choice.label())
+                .clicked()
+            {
+                ui.close();
+            }
+        }
+    })
+    .response
+    .on_hover_text("Tampilan slide");
+}
+
+fn section_color(tag: &str, p: &theme::Palette) -> Color32 {
+    match tag {
+        "verse" => p.blue,
+        "chorus" => p.blue.lerp_to_gamma(p.live, 0.45),
+        "pre_chorus" => p.warning.lerp_to_gamma(p.live, 0.34),
+        "bridge" => p.ok,
+        "ending" => p.live,
+        "tag" | "interlude" => p.warning,
+        _ => p.muted,
+    }
+}
+
+fn draw_slide_options<'a>(
+    ui: &mut Ui,
+    slides: impl Iterator<Item = (&'a str, &'a str, &'a str)>,
+    display: SlideDisplay,
+    active: usize,
+    accent: Color32,
+    palette: &theme::Palette,
+) -> Option<usize> {
+    let mut selection = None;
+    let active_key = ui.scope_id().with("selected-slide");
+    let active_changed = ui.data_mut(|data| {
+        let changed = data.get_temp::<usize>(active_key) != Some(active);
+        data.insert_temp(active_key, active);
+        changed
+    });
+    let width = ui.available_width();
+    let (columns, max_rows) = display.rows(width);
+    let gap = 3.0;
+    let card_width = ((width - gap * (columns - 1) as f32) / columns as f32)
+        .floor()
+        .max(1.0);
+    ui.spacing_mut().item_spacing = Vec2::splat(gap);
+    let mut slides = slides.enumerate().peekable();
+    while slides.peek().is_some() {
+        ui.horizontal(|ui| {
+            for (index, (kind, tag, text)) in slides.by_ref().take(columns) {
+                let marker = section_color(kind, palette);
+                let selected = index == active;
+                let label = if tag.trim().is_empty() {
+                    format!("{:02}", index + 1)
+                } else {
+                    format!("{:02}  {tag}", index + 1)
+                };
+                let inline = display == SlideDisplay::Summary;
+                let body = match display {
+                    SlideDisplay::Grid => text
+                        .lines()
+                        .map(str::trim)
+                        .find(|line| !line.is_empty())
+                        .unwrap_or("")
+                        .to_owned(),
+                    SlideDisplay::Summary => format!(
+                        "{label}  {}",
+                        text.split_whitespace().collect::<Vec<_>>().join(" ")
+                    ),
+                    SlideDisplay::Full => text.to_owned(),
+                };
+                let mut job = egui::text::LayoutJob::simple(
+                    body,
+                    FontId::proportional(if display == SlideDisplay::Grid {
+                        11.5
+                    } else {
+                        12.5
+                    }),
+                    palette.text,
+                    (card_width - 12.0).max(1.0),
+                );
+                job.wrap.max_rows = max_rows;
+                job.wrap.break_anywhere = true;
+                let galley = ui.painter().layout_job(job);
+                let body_top = if inline { 3.0 } else { 18.0 };
+                let height =
+                    (galley.size().y + body_top + 4.0).max(if inline { 22.0 } else { 34.0 });
+                let (rect, response) =
+                    ui.allocate_exact_size(Vec2::new(card_width, height), Sense::click());
+                let response = response.on_hover_ui(|ui| {
+                    ui.strong(&label);
+                    ui.label(text);
+                });
+                if selected && active_changed && !ui.clip_rect().contains_rect(rect) {
+                    response.scroll_to_me(Some(Align::Center));
+                }
+                if ui.is_rect_visible(rect) {
+                    let painter = ui.painter_at(rect);
+                    painter.rect_filled(
+                        rect,
+                        4.0,
+                        if selected {
+                            palette.selection
+                        } else if response.hovered() {
+                            palette.raised
+                        } else {
+                            palette.panel_alt
+                        },
+                    );
+                    if selected {
+                        painter.rect_stroke(
+                            rect,
+                            4.0,
+                            Stroke::new(1.5, accent),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    if inline {
+                        painter.rect_filled(
+                            Rect::from_min_size(
+                                rect.min + Vec2::new(1.0, 3.0),
+                                Vec2::new(3.0, rect.height() - 6.0),
+                            ),
+                            2.0,
+                            marker,
+                        );
+                    } else {
+                        let font = FontId::proportional(11.0);
+                        painter.text(
+                            rect.min + Vec2::new(6.0, 3.0),
+                            Align2::LEFT_TOP,
+                            fit_text(ui, &label, font.clone(), card_width - 12.0),
+                            font,
+                            marker,
+                        );
+                    }
+                    painter.galley(rect.min + Vec2::new(6.0, body_top), galley, palette.text);
+                }
+                if response.clicked() {
+                    selection = Some(index);
+                }
+            }
+        });
+    }
+    selection
+}
+
+#[test]
+fn slide_views_use_distinct_column_and_text_limits() {
+    assert_eq!(SlideDisplay::Grid.rows(530.0), (4, 1));
+    assert_eq!(SlideDisplay::Full.rows(530.0), (1, usize::MAX));
+    assert_eq!(SlideDisplay::Summary.rows(530.0), (1, 1));
+}
+
 fn draw_preview(app: &mut NativeApp, ui: &mut Ui) {
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     let control = app.control.clone();
     let preview = control.as_ref().and_then(|c| c.preview.clone());
     let compact_header = ui.available_width() < 360.0;
     ui.horizontal(|ui| {
-        ui.label(RichText::new("PREVIEW").small().strong().color(p.blue));
+        ui.label(RichText::new("PREVIEW").size(12.0).strong().color(p.blue));
+        slide_display_menu(ui, &mut app.preview_slide_display);
         if let Some(view) = &preview {
             ui.add_space(5.0);
             if compact_header {
@@ -2243,7 +2339,7 @@ fn draw_preview(app: &mut NativeApp, ui: &mut Ui) {
                         .color(p.muted),
                 );
             } else {
-                let title_width = (ui.available_width() - 100.0).max(48.0);
+                let title_width = (ui.available_width() - 100.0).max(20.0);
                 ui.add_sized(
                     [title_width, 18.0],
                     egui::Label::new(RichText::new(&view.title).strong().color(p.text)).truncate(),
@@ -2297,25 +2393,16 @@ fn draw_preview(app: &mut NativeApp, ui: &mut Ui) {
     });
     if compact_header {
         if let Some(view) = &preview {
-            ui.add(egui::Label::new(RichText::new(&view.title).strong().color(p.text)).wrap())
+            ui.add(egui::Label::new(RichText::new(&view.title).strong().color(p.text)).truncate())
                 .on_hover_text(&view.title);
         }
     }
     ui.add_space(5.0);
 
+    if preview.is_some() {
+        draw_preview_background_palette(app, ui);
+    }
     let Some(view) = preview else {
-        ui.centered_and_justified(|ui| {
-            ui.vertical_centered(|ui| {
-                ui.label(RichText::new("Pilih item jadwal untuk mulai Preview").color(p.muted));
-                ui.label(
-                    RichText::new(
-                        "Klik item jadwal untuk memuat ke Preview; klik ganda untuk Go Live.",
-                    )
-                    .small()
-                    .color(p.faint),
-                );
-            });
-        });
         return;
     };
 
@@ -2345,70 +2432,34 @@ fn draw_preview(app: &mut NativeApp, ui: &mut Ui) {
             )
             .show(ui, |ui| {
                 egui::ScrollArea::vertical()
-                    .id_salt("preview-slides")
+                    .id_salt((
+                        "preview-slide-options",
+                        &view.item_id,
+                        app.preview_slide_display.label(),
+                    ))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        for (index, summary) in slides.iter().enumerate() {
-                            let selected = index == view.slide_index;
-                            let text_width = (ui.available_width() - 20.0).max(20.0);
-                            let label_text = if summary.tag_label.is_empty() {
-                                format!("Slide {}", index + 1)
-                            } else {
-                                summary.tag_label.clone()
-                            };
-                            let line_text = summary.preview.replace('\n', " ");
-                            let label_font = FontId::new(10.0, FontFamily::Proportional);
-                            let line_font = FontId::new(11.5, FontFamily::Proportional);
-                            let label_color = if selected { p.accent } else { p.blue };
-                            let line_color = if selected { p.text } else { p.muted };
-                            let mut label_job = egui::text::LayoutJob::simple(
-                                label_text,
-                                label_font,
-                                label_color,
-                                text_width,
-                            );
-                            label_job.wrap.max_rows = 1;
-                            label_job.wrap.break_anywhere = true;
-                            let label_galley = ui.painter().layout_job(label_job);
-                            let mut line_job = egui::text::LayoutJob::simple(
-                                line_text, line_font, line_color, text_width,
-                            );
-                            line_job.wrap.max_rows = 4;
-                            let line_galley = ui.painter().layout_job(line_job);
-                            let row_height =
-                                (label_galley.size().y + line_galley.size().y + 12.0).max(44.0);
-                            let (rect, response) = ui.allocate_exact_size(
-                                Vec2::new(ui.available_width(), row_height),
-                                Sense::click(),
-                            );
-                            if selected {
-                                ui.painter()
-                                    .rect_filled(rect, CornerRadius::same(3), p.selection);
-                                ui.painter().rect_filled(
-                                    Rect::from_min_size(rect.min, Vec2::new(3.0, rect.height())),
-                                    1.0,
-                                    p.accent,
-                                );
-                            } else if response.hovered() {
-                                ui.painter()
-                                    .rect_filled(rect, CornerRadius::same(3), p.panel);
-                            }
-                            ui.painter().galley(
-                                rect.left_top() + Vec2::new(10.0, 5.0),
-                                label_galley.clone(),
-                                label_color,
-                            );
-                            ui.painter().galley(
-                                rect.left_top()
-                                    + Vec2::new(10.0, 5.0 + label_galley.size().y + 2.0),
-                                line_galley,
-                                line_color,
-                            );
-                            if response.clicked() {
-                                if let Some(service) = app.service_ref() {
-                                    let _ = service.preview_slide(index);
-                                    app.refresh_snapshot();
-                                }
+                        if let Some(index) = draw_slide_options(
+                            ui,
+                            slides.iter().map(|slide| {
+                                (
+                                    slide.tag_type.as_str(),
+                                    slide.tag_label.as_str(),
+                                    if slide.content.is_empty() {
+                                        slide.preview.as_str()
+                                    } else {
+                                        slide.content.as_str()
+                                    },
+                                )
+                            }),
+                            app.preview_slide_display,
+                            view.slide_index,
+                            p.blue,
+                            &p,
+                        ) {
+                            if let Some(service) = app.service_ref() {
+                                let _ = service.preview_slide(index);
+                                app.refresh_snapshot();
                             }
                         }
                     });
@@ -2464,10 +2515,68 @@ fn draw_preview(app: &mut NativeApp, ui: &mut Ui) {
                     rect,
                     &view.title,
                     media.duration_ms,
-                    &app.theme.palette,
+                    &app.theme.operator,
                 );
             }
         });
+}
+
+fn draw_preview_background_palette(app: &mut NativeApp, ui: &mut Ui) {
+    let mut selection = None;
+    ui.menu_button("Latar Preview", |ui| {
+        if ui.button("Otomatis").clicked() {
+            selection = Some(AppAction::SetPreviewBackground(None));
+            ui.close();
+        }
+        egui::ScrollArea::vertical()
+            .max_height(250.0)
+            .show(ui, |ui| {
+                egui::Grid::new("preview-background-palette")
+                    .num_columns(3)
+                    .show(ui, |ui| {
+                        for (index, background) in app.backgrounds.clone().iter().enumerate() {
+                            let thumbnail = background
+                                .asset_id
+                                .as_deref()
+                                .and_then(|id| app.asset_thumbnail(ui.ctx(), id));
+                            let response = ui
+                                .vertical(|ui| {
+                                    let button = if let Some(texture) = &thumbnail {
+                                        Button::image(
+                                            egui::Image::new(texture)
+                                                .fit_to_exact_size(Vec2::new(88.0, 48.0)),
+                                        )
+                                    } else {
+                                        Button::new(truncate(&background.name, 14))
+                                            .min_size(Vec2::new(88.0, 48.0))
+                                            .fill(
+                                                background
+                                                    .color
+                                                    .as_deref()
+                                                    .map(theme::parse_color)
+                                                    .unwrap_or(app.theme.operator.panel_alt),
+                                            )
+                                    };
+                                    ui.add_enabled(!background.missing, button)
+                                })
+                                .inner
+                                .on_hover_text(&background.name);
+                            if response.clicked() {
+                                selection = Some(AppAction::SetPreviewBackground(Some(
+                                    background.id.clone(),
+                                )));
+                                ui.close();
+                            }
+                            if index % 3 == 2 {
+                                ui.end_row();
+                            }
+                        }
+                    });
+            });
+    });
+    if let Some(action) = selection {
+        app.request(action);
+    }
 }
 
 fn preview_poster(
@@ -2475,41 +2584,48 @@ fn preview_poster(
     ctx: &egui::Context,
     path: &str,
 ) -> Option<egui::TextureHandle> {
-    let thumbnail = app
-        .media_assets
+    let id = app
+        .background_assets
         .iter()
+        .chain(&app.media_assets)
         .find(|asset| {
             asset.path == path
                 || asset.managed_path.as_deref() == Some(path)
                 || asset.source_path.as_deref() == Some(path)
         })
-        .and_then(|asset| asset.thumbnail_path.clone())?;
-    app.images.texture(ctx, &thumbnail)
+        .map(|asset| asset.id.clone())?;
+    app.asset_thumbnail(ctx, &id)
+}
+
+fn live_slide_columns(width: f32) -> usize {
+    ((width / 100.0).floor() as usize).clamp(1, 4)
+}
+
+fn live_panel_sizes(height: f32) -> (f32, f32, f32) {
+    let max = height * 0.69;
+    ((height * 0.42).min(200.0), height * 0.55, max)
 }
 
 fn draw_live(app: &mut NativeApp, ui: &mut Ui) {
-    let p = app.theme.palette;
-    let height = ui.available_height();
+    let p = app.theme.operator;
     let locked = app.settings.layout_locked;
     let epoch = app.layout_epoch;
-    let stage_need = ui.available_width() * 9.0 / 16.0 + 128.0;
-    let max_stage = (height - 160.0).max(300.0);
-    let default_stage = (height * 0.62).max(stage_need).clamp(280.0, max_stage);
-    egui::Panel::top(egui::Id::unique(("live-stage-section", epoch)))
+    let (min_stage, default_stage, max_stage) = live_panel_sizes(ui.available_height());
+    egui::Panel::top(egui::Id::unique(("live-slide-list-section", epoch)))
         .resizable(!locked)
         .show_separator_line(true)
         .default_size(default_stage)
-        .min_size(260.0)
+        .min_size(min_stage)
         .max_size(max_stage)
         .frame(Frame::NONE.stroke(Stroke::new(1.0, p.border_soft)))
-        .show(ui, |ui| draw_live_stage(app, ui));
+        .show(ui, |ui| draw_live_slides(app, ui));
     egui::CentralPanel::default()
         .frame(Frame::NONE)
         .show(ui, |ui| draw_live_browser(app, ui));
 }
 
 fn layar_menu(app: &mut NativeApp, ui: &mut Ui) {
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     let audience_monitor = app
         .monitor_for_key(app.audience_monitor.as_deref())
         .map(|monitor| {
@@ -2613,42 +2729,42 @@ fn layar_menu(app: &mut NativeApp, ui: &mut Ui) {
         .on_hover_text("Tampilkan output dan atur mode layar");
 }
 
-fn draw_live_stage(app: &mut NativeApp, ui: &mut Ui) {
-    let p = app.theme.palette;
+fn draw_live_slides(app: &mut NativeApp, ui: &mut Ui) {
+    let p = app.theme.operator;
     let control = app.control.clone();
     let live = control.as_ref().and_then(|c| c.live.clone());
+    let live_slides = control
+        .as_ref()
+        .map(|c| c.live_slides.as_slice())
+        .unwrap_or_default();
     let mode = control
         .as_ref()
         .map(|c| c.mode)
         .unwrap_or(OutputMode::Normal);
-    let alert = control.as_ref().and_then(|c| c.alert.clone());
     ui.horizontal(|ui| {
-        ui.label(RichText::new("LIVE").small().strong().color(p.live));
-        Frame::NONE
-            .fill(if live.is_some() { p.live } else { p.raised })
-            .corner_radius(3.0)
-            .inner_margin(Margin::symmetric(7, 2))
-            .show(ui, |ui| {
-                ui.label(
-                    RichText::new(if live.is_some() { "● LIVE" } else { "SIAP" })
-                        .size(10.0)
-                        .strong()
-                        .color(if live.is_some() {
-                            Color32::WHITE
-                        } else {
-                            p.muted
-                        }),
-                );
-            });
+        if live.is_some() {
+            if ui
+                .button(RichText::new("● LIVE").strong().color(p.live))
+                .on_hover_text("Stop Live (F6)")
+                .clicked()
+            {
+                app.request(AppAction::StopLive);
+            }
+        } else {
+            ui.label(RichText::new("SIAP").strong().size(12.0).color(p.muted));
+        }
+        if !live_slides.is_empty() {
+            slide_display_menu(ui, &mut app.live_slide_display);
+        }
         if control.as_ref().is_some_and(|c| c.vj_active) {
             ui.label(RichText::new("VJ").small().strong().color(p.accent))
-                .on_hover_text("Latar VJ aktif menimpa latar item");
+                .on_hover_text("Latar VJ sedang tayang");
         }
         if mode != OutputMode::Normal {
             ui.label(
                 RichText::new(match mode {
                     OutputMode::Black => "BLACK",
-                    OutputMode::ClearText => "CLEAR TEXT",
+                    OutputMode::ClearText => "CLEAR",
                     OutputMode::Logo => "LOGO",
                     OutputMode::Normal => "",
                 })
@@ -2662,6 +2778,17 @@ fn draw_live_stage(app: &mut NativeApp, ui: &mut Ui) {
         });
     });
     if let Some(view) = &live {
+        if view.item_type == "background" {
+            ui.add(
+                egui::Label::new(RichText::new("Latar Live Mandiri").strong().color(p.text))
+                    .truncate(),
+            );
+            ui.add(
+                egui::Label::new(RichText::new(&view.background.name).color(p.muted)).truncate(),
+            )
+            .on_hover_text(&view.background.name);
+            return;
+        }
         let media_kind = view
             .media
             .as_ref()
@@ -2730,66 +2857,11 @@ fn draw_live_stage(app: &mut NativeApp, ui: &mut Ui) {
             p.live,
         );
         ui.add_space(2.0);
-    } else {
-        ui.label(RichText::new("Belum ada item Live").color(p.muted));
-        ui.label(
-            RichText::new("Pilih item di jadwal, lalu tekan F5 atau GO LIVE.")
-                .small()
-                .color(p.faint),
-        );
     }
-    ui.add_space(4.0);
-    let width = ui.available_width();
-    let transport_count = live
-        .as_ref()
-        .map(|view| {
-            usize::from(
-                view.media
-                    .as_ref()
-                    .is_some_and(|media| matches!(media.kind.as_str(), "video" | "audio")),
-            ) + usize::from(view.audio.is_some())
-        })
-        .unwrap_or(0);
-    let has_sections = live.as_ref().is_some_and(|view| !view.sections.is_empty());
-    let has_notes = app
-        .live_notes
-        .as_deref()
-        .is_some_and(|notes| !notes.trim().is_empty());
-    let reserved = 94.0
-        + transport_count as f32 * 32.0
-        + if has_sections { 30.0 } else { 0.0 }
-        + if has_notes { 24.0 } else { 0.0 };
-    let height = (width * 9.0 / 16.0).min((ui.available_height() - reserved).max(120.0));
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
-    let painter = ui.painter_at(rect);
-    let fade = app.live_fade_alpha();
-    render::paint_output(
-        &painter,
-        rect,
-        &OutputPaint {
-            view: live.as_ref(),
-            mode,
-            standby: live.is_none(),
-            alert: alert.as_ref(),
-            logo_path: app.settings.logo_path.as_deref(),
-            background_video: app.live_background_video.handle.as_ref(),
-            media_video: app.live_video.handle.as_ref(),
-            transition_alpha: fade,
-            now: ui.ctx().input(|i| i.time),
-            thumbnail: false,
-            safe_margin_pct: app.settings.safe_margin_pct,
-            min_font_px: app.settings.auto_fit_min_px,
-        },
-        &mut app.images,
-        ui.ctx(),
-        &app.theme,
-    );
-    if let Some(view) = &live {
-        if let Some(media) = view.media.as_ref().filter(|media| media.kind == "audio") {
-            paint_audio_placeholder(ui, rect, &view.title, media.duration_ms, &app.theme.palette);
-        }
+    if live.is_none() {
+        return;
     }
-    ui.add_space(6.0);
+    ui.add_space(2.0);
     if let Some(view) = &live {
         if let Some(media) = &view.media {
             if matches!(media.kind.as_str(), "video" | "audio") {
@@ -2822,8 +2894,9 @@ fn draw_live_stage(app: &mut NativeApp, ui: &mut Ui) {
             );
         }
     }
-    ui.add_space(5.0);
     ui.horizontal(|ui| {
+        ui.spacing_mut().button_padding = Vec2::new(8.0, 1.0);
+        ui.spacing_mut().item_spacing.x = 4.0;
         let has_live = live.is_some();
         let live_is_resource = live
             .as_ref()
@@ -2892,76 +2965,48 @@ fn draw_live_stage(app: &mut NativeApp, ui: &mut Ui) {
         {
             app.request(AppAction::NextItem);
         }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ui
-                .add_enabled(
-                    has_live,
-                    Button::new(RichText::new("■").size(13.0)).frame(false),
-                )
-                .on_hover_text("Hentikan Live dan kosongkan output audiens (F6)")
-                .disabled_hint(NEED_LIVE)
-                .clicked()
-            {
-                app.request(AppAction::StopLive);
-            }
-        });
     });
     if let Some(view) = &live {
-        if view.slide_count > 1 {
+        if !live_slides.is_empty() {
             ui.add_space(2.0);
-            egui::ScrollArea::horizontal()
-                .id_salt("live-slides")
-                .max_height(26.0)
+            egui::ScrollArea::vertical()
+                .id_salt((
+                    "live-slide-options",
+                    &view.item_id,
+                    app.live_slide_display.label(),
+                ))
+                .max_height(
+                    (ui.available_height()
+                        - if app
+                            .live_notes
+                            .as_ref()
+                            .is_some_and(|notes| !notes.trim().is_empty())
+                        {
+                            25.0
+                        } else {
+                            4.0
+                        })
+                    .max(32.0),
+                )
                 .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        for index in 0..view.slide_count {
-                            let active = index == view.slide_index;
-                            if ui
-                                .add(
-                                    Button::new(RichText::new(format!("{}", index + 1)).size(10.0))
-                                        .fill(if active { p.live } else { p.panel_alt })
-                                        .stroke(Stroke::new(1.0, p.border_soft))
-                                        .corner_radius(4.0)
-                                        .min_size(Vec2::new(22.0, 18.0)),
-                                )
-                                .on_hover_text(format!("Lompat ke slide {}", index + 1))
-                                .clicked()
-                            {
-                                app.request(AppAction::JumpSlide(index + 1));
-                            }
-                        }
-                    });
-                });
-        }
-        if !view.sections.is_empty() {
-            ui.add_space(2.0);
-            egui::ScrollArea::horizontal()
-                .id_salt("sections")
-                .max_height(28.0)
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        let active_section = view
-                            .sections
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, section)| section.slide_index <= view.slide_index)
-                            .map(|(index, _)| index)
-                            .next_back();
-                        for (index, section) in view.sections.iter().enumerate() {
-                            let active = active_section == Some(index);
-                            if ui
-                                .add(
-                                    Button::new(RichText::new(&section.tag_label).size(10.5))
-                                        .fill(if active { p.accent } else { p.panel_alt })
-                                        .stroke(Stroke::new(1.0, p.border_soft))
-                                        .corner_radius(10.0),
-                                )
-                                .clicked()
-                            {
-                                app.request(AppAction::JumpSection(section.tag_type.clone()));
-                            }
-                        }
-                    });
+                    if let Some(index) = draw_slide_options(
+                        ui,
+                        live_slides.iter().enumerate().map(|(index, slide)| {
+                            let end = view
+                                .sections
+                                .partition_point(|section| section.slide_index <= index);
+                            let kind = view.sections[..end]
+                                .last()
+                                .map_or("", |section| section.tag_type.as_str());
+                            (kind, slide.tag_label.as_str(), slide.content.as_str())
+                        }),
+                        app.live_slide_display,
+                        view.slide_index,
+                        p.live,
+                        &p,
+                    ) {
+                        app.request(AppAction::JumpSlide(index + 1));
+                    }
                 });
         }
     }
@@ -2979,18 +3024,18 @@ fn draw_live_stage(app: &mut NativeApp, ui: &mut Ui) {
 }
 
 fn draw_live_browser(app: &mut NativeApp, ui: &mut Ui) {
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     let mut requested: Option<LiveBrowserTab> = None;
     ui.horizontal(|ui| {
         for (tab, label) in [
-            (LiveBrowserTab::Media, "Media"),
+            (LiveBrowserTab::Monitor, "Monitor"),
             (LiveBrowserTab::Backgrounds, "Latar"),
         ] {
             let selected = app.live_browser_tab == tab;
             let response = ui.add_sized(
-                [72.0, 23.0],
+                [56.0, 23.0],
                 Button::new(RichText::new(label).size(11.5).color(if selected {
-                    Color32::BLACK
+                    p.on_accent
                 } else {
                     p.muted
                 }))
@@ -3004,16 +3049,11 @@ fn draw_live_browser(app: &mut NativeApp, ui: &mut Ui) {
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             match app.live_browser_tab {
-                LiveBrowserTab::Media => {
-                    if ui
-                        .add(Button::new(RichText::new("Impor").size(10.5)))
-                        .on_hover_text("Impor gambar, video, atau audio")
-                        .clicked()
-                    {
-                        app.request(AppAction::ImportMedia);
-                    }
-                }
+                LiveBrowserTab::Monitor => {}
                 LiveBrowserTab::Backgrounds => {
+                    if ui.button("Impor latar…").clicked() {
+                        app.request(AppAction::ImportBackgrounds);
+                    }
                     if ui
                         .add(Button::new(RichText::new("+ Latar").size(10.5)))
                         .on_hover_text("Buat latar baru")
@@ -3023,11 +3063,6 @@ fn draw_live_browser(app: &mut NativeApp, ui: &mut Ui) {
                     }
                 }
             }
-            let count = match app.live_browser_tab {
-                LiveBrowserTab::Media => app.media_assets.len(),
-                LiveBrowserTab::Backgrounds => app.backgrounds.len(),
-            };
-            ui.label(RichText::new(format!("{count}")).size(10.0).color(p.faint));
         });
     });
     if let Some(tab) = requested {
@@ -3035,15 +3070,61 @@ fn draw_live_browser(app: &mut NativeApp, ui: &mut Ui) {
     }
     ui.add_space(3.0);
     match app.live_browser_tab {
-        LiveBrowserTab::Media => draw_media_grid(app, ui),
+        LiveBrowserTab::Monitor => draw_live_monitor(app, ui),
         LiveBrowserTab::Backgrounds => draw_background_grid(app, ui),
     }
 }
 
+fn draw_live_monitor(app: &mut NativeApp, ui: &mut Ui) {
+    let control = app.control.as_ref();
+    let live = control.and_then(|snapshot| snapshot.live.as_ref());
+    let size = ui.available_size().max(Vec2::ZERO);
+    let (container, _) = ui.allocate_exact_size(size, Sense::hover());
+    let width = size.x.min(size.y * 16.0 / 9.0);
+    let rect = Rect::from_center_size(container.center(), Vec2::new(width, width * 9.0 / 16.0));
+    let fade = app.live_fade_alpha();
+    render::paint_output(
+        &ui.painter_at(rect),
+        rect,
+        &OutputPaint {
+            view: live,
+            mode: control.map_or(OutputMode::Normal, |snapshot| snapshot.mode),
+            standby: live.is_none(),
+            alert: control.and_then(|snapshot| snapshot.alert.as_ref()),
+            logo_path: app.settings.logo_path.as_deref(),
+            background_video: app.live_background_video.handle.as_ref(),
+            media_video: app.live_video.handle.as_ref(),
+            transition_alpha: fade,
+            now: ui.ctx().input(|input| input.time),
+            thumbnail: false,
+            safe_margin_pct: app.settings.safe_margin_pct,
+            min_font_px: app.settings.auto_fit_min_px,
+        },
+        &mut app.images,
+        ui.ctx(),
+        &app.theme,
+    );
+    if let Some(view) = live {
+        if let Some(media) = view.media.as_ref().filter(|media| media.kind == "audio") {
+            paint_audio_placeholder(
+                ui,
+                rect,
+                &view.title,
+                media.duration_ms,
+                &app.theme.operator,
+            );
+        }
+    }
+}
+
+fn media_tile_action(id: &str, clicked: bool) -> Option<AppAction> {
+    clicked.then(|| AppAction::PreviewMedia(id.to_owned()))
+}
+
 fn draw_media_grid(app: &mut NativeApp, ui: &mut Ui) {
-    let p = app.theme.palette;
-    ui.horizontal(|ui| {
-        let search_width = (ui.available_width() - 158.0).max(60.0);
+    let p = app.theme.operator;
+    ui.horizontal_wrapped(|ui| {
+        let search_width = (ui.available_width() - 106.0).max(44.0);
         let response = ui.add(
             egui::TextEdit::singleline(&mut app.media_search)
                 .hint_text("Cari media…")
@@ -3075,11 +3156,20 @@ fn draw_media_grid(app: &mut NativeApp, ui: &mut Ui) {
                     }
                 }
             });
+    });
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .button("Impor…")
+            .on_hover_text("Impor media ke Pustaka")
+            .clicked()
+        {
+            app.request(AppAction::ImportMedia);
+        }
         let has_selected = app.selected_media_id.is_some();
         if ui
             .add_enabled(
                 has_selected && app.schedule.is_some(),
-                Button::new(RichText::new("+").size(13.0)),
+                Button::new(RichText::new("+ Jadwal").size(11.0)),
             )
             .on_hover_text("Tambah media terpilih ke jadwal")
             .disabled_hint("Pilih media dulu, dan pastikan ada jadwal aktif.")
@@ -3102,32 +3192,19 @@ fn draw_media_grid(app: &mut NativeApp, ui: &mut Ui) {
     });
     ui.add_space(3.0);
     let media = app.media_assets.clone();
-    let mut selected = None;
+    let mut preview = None;
     let mut add = None;
     let mut delete = None;
-    let mut preview_double = None;
     let available = (ui.available_width() - 6.0).max(80.0);
-    let columns = ((available / 190.0).floor() as usize).clamp(2, 4);
+    let columns = ((available / 104.0).floor() as usize).clamp(1, 4);
     let gap = 5.0;
-    let tile_width = ((available - gap * (columns as f32 - 1.0)) / columns as f32).max(90.0);
+    let tile_width = (available - gap * (columns as f32 - 1.0)) / columns as f32;
     let image_height = tile_width * 9.0 / 16.0;
     let tile_height = image_height + 17.0;
     egui::ScrollArea::vertical()
         .id_salt("dock-media-grid")
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            if media.is_empty() {
-                ui.add_space(12.0);
-                ui.vertical_centered(|ui| {
-                    ui.label(RichText::new("Belum ada media").color(p.muted));
-                    ui.label(
-                        RichText::new("Impor gambar, video, atau audio asli.")
-                            .small()
-                            .color(p.faint),
-                    );
-                });
-                return;
-            }
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
                 for asset in &media {
@@ -3147,10 +3224,11 @@ fn draw_media_grid(app: &mut NativeApp, ui: &mut Ui) {
                     );
                     ui.painter()
                         .rect_filled(image_rect, CornerRadius::same(3), p.preview_bg);
-                    let texture = asset
-                        .thumbnail_path
-                        .as_deref()
-                        .and_then(|path| app.images.texture(ui.ctx(), path));
+                    let texture = if ui.is_rect_visible(rect) {
+                        app.asset_thumbnail(ui.ctx(), &asset.id)
+                    } else {
+                        None
+                    };
                     if let Some(texture) = texture {
                         let dest = crate::assets::fit_rect(
                             image_rect,
@@ -3215,12 +3293,9 @@ fn draw_media_grid(app: &mut NativeApp, ui: &mut Ui) {
                         ),
                         egui::StrokeKind::Inside,
                     );
-                    if response.clicked() {
-                        selected = Some(asset.id.clone());
-                    }
-                    if response.double_clicked() {
-                        selected = Some(asset.id.clone());
-                        preview_double = Some(asset.id.clone());
+                    if let Some(action) = media_tile_action(&asset.id, response.clicked()) {
+                        app.selected_media_id = Some(asset.id.clone());
+                        preview = Some(action);
                     }
                     response.context_menu(|ui| {
                         if ui.button("Tambah ke jadwal").clicked() {
@@ -3235,27 +3310,11 @@ fn draw_media_grid(app: &mut NativeApp, ui: &mut Ui) {
                 }
             });
         });
-    if let Some(id) = selected {
-        app.selected_media_id = Some(id);
+    if let Some(action) = preview {
+        app.request(action);
     }
     if let Some(id) = add {
         app.request(AppAction::AddMedia(id));
-    }
-    if let Some(id) = preview_double {
-        let current = app
-            .control
-            .as_ref()
-            .and_then(|control| control.preview.as_ref())
-            .map(|view| view.item_id.clone());
-        let go_live = current.as_deref() == Some(resource_media_preview_id(&id).as_str());
-        let key = format!("media:{id}");
-        if go_live || app.allow_resource_double_click(&key) {
-            app.request(if go_live {
-                AppAction::GoLive
-            } else {
-                AppAction::PreviewMedia(id)
-            });
-        }
     }
     if let Some(id) = delete {
         request_media_delete(app, id);
@@ -3281,8 +3340,12 @@ fn request_media_delete(app: &mut NativeApp, id: String) {
     }
 }
 
+fn background_columns(width: f32, tile_size: f32) -> usize {
+    ((width / tile_size).floor() as usize).clamp(1, 9)
+}
+
 fn draw_background_grid(app: &mut NativeApp, ui: &mut Ui) {
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     if let Some(primary) = app.selected_background_id.clone() {
         if !app.background_selection.contains(&primary) {
             app.background_selection = vec![primary.clone()];
@@ -3290,15 +3353,38 @@ fn draw_background_grid(app: &mut NativeApp, ui: &mut Ui) {
         }
     }
     let has_selected = app.selected_background_id.is_some();
-    let live = app
-        .control
-        .as_ref()
-        .and_then(|control| control.live.as_ref())
-        .is_some();
+    let can_show = app
+        .backgrounds
+        .iter()
+        .any(|bg| Some(&bg.id) == app.selected_background_id.as_ref() && !bg.missing);
     let mut edit = None;
     let mut global = None;
     let mut vj = None;
-    ui.horizontal(|ui| {
+    let size_key = ui.make_persistent_id("background-thumbnail-size");
+    let mut tile_size = ui
+        .data(|data| data.get_temp::<f32>(size_key))
+        .unwrap_or(105.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.checkbox(&mut app.vj_one_click, "VJ sekali klik")
+            .on_hover_text(
+            "Klik thumbnail untuk langsung menayangkan Latar, termasuk saat belum ada slide Live.",
+        );
+        ui.spacing_mut().slider_width = 78.0;
+        if ui
+            .add(
+                egui::Slider::new(&mut tile_size, 70.0..=170.0)
+                    .show_value(false)
+                    .text("Ukuran"),
+            )
+            .on_hover_text("Ukuran thumbnail Latar")
+            .changed()
+        {
+            ui.data_mut(|data| data.insert_temp(size_key, tile_size));
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().button_padding = Vec2::new(7.0, 3.0);
+        ui.spacing_mut().item_spacing.x = 5.0;
         if ui
             .add_enabled(has_selected, Button::new(RichText::new("Edit").size(10.5)))
             .on_hover_text("Edit latar terpilih")
@@ -3319,31 +3405,20 @@ fn draw_background_grid(app: &mut NativeApp, ui: &mut Ui) {
             global = app.selected_background_id.clone();
         }
         if ui
-            .add_enabled(
-                has_selected && live,
-                Button::new(RichText::new("VJ").size(10.5)),
-            )
-            .on_hover_text("Pakai latar terpilih sebagai VJ Live")
-            .disabled_hint(if live {
-                "Pilih latar dulu."
-            } else {
-                "VJ butuh item Live; pilih latar lalu Go Live dulu."
-            })
+            .add_enabled(can_show, Button::new(RichText::new("VJ").size(10.5)))
+            .on_hover_text("Tayangkan Latar terpilih sekarang")
+            .disabled_hint("Pilih Latar yang tersedia.")
             .clicked()
         {
             vj = app.selected_background_id.clone();
         }
         if ui
             .add_enabled(
-                live && app.control.as_ref().is_some_and(|c| c.vj_active),
+                app.control.as_ref().is_some_and(|c| c.vj_active),
                 Button::new(RichText::new("Reset VJ").size(10.5)),
             )
-            .on_hover_text("Kembalikan background Live ke latar item")
-            .disabled_hint(if live {
-                "Tidak ada VJ aktif."
-            } else {
-                NEED_LIVE
-            })
+            .on_hover_text("Pulihkan Latar item atau akhiri Latar Live Mandiri")
+            .disabled_hint("Tidak ada VJ aktif.")
             .clicked()
         {
             app.request(AppAction::ClearVj);
@@ -3385,36 +3460,16 @@ fn draw_background_grid(app: &mut NativeApp, ui: &mut Ui) {
     let mut delete_id = None;
     let mut vj_id = None;
     let mut global_id = None;
-    let mut create_background = false;
     let available = (ui.available_width() - 6.0).max(80.0);
-    let columns = ((available / 190.0).floor() as usize).clamp(2, 4);
+    let columns = background_columns(available, tile_size);
     let gap = 5.0;
-    let tile_width = ((available - gap * (columns as f32 - 1.0)) / columns as f32).max(90.0);
+    let tile_width = (available - gap * (columns as f32 - 1.0)) / columns as f32;
     let image_height = tile_width * 9.0 / 16.0;
     let tile_height = image_height + 17.0;
     egui::ScrollArea::vertical()
         .id_salt("dock-background-grid")
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            if backgrounds.is_empty() {
-                ui.add_space(12.0);
-                ui.vertical_centered(|ui| {
-                    ui.label(RichText::new("Belum ada latar tersimpan.").color(p.muted));
-                    ui.add_space(2.0);
-                    ui.label(
-                        RichText::new(
-                            "Buat latar warna/gradasi di sini, atau impor gambar dan video lewat katalog Media.",
-                        )
-                        .small()
-                        .color(p.faint),
-                    );
-                    ui.add_space(6.0);
-                    if ui.button("+ Latar baru").clicked() {
-                        create_background = true;
-                    }
-                });
-                return;
-            }
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
                 for (index, background) in backgrounds.iter().enumerate() {
@@ -3437,24 +3492,24 @@ fn draw_background_grid(app: &mut NativeApp, ui: &mut Ui) {
                         rect.min + Vec2::new(1.0, 1.0),
                         Vec2::new(tile_width - 2.0, image_height - 1.0),
                     );
-                    let thumbnail = background
-                        .asset_id
-                        .as_deref()
-                        .and_then(|id| app.media_assets.iter().find(|asset| asset.id == id))
-                        .and_then(|asset| asset.thumbnail_path.clone());
+                    let thumbnail = if ui.is_rect_visible(rect) {
+                        background
+                            .asset_id
+                            .as_deref()
+                            .and_then(|id| app.asset_thumbnail(ui.ctx(), id))
+                    } else {
+                        None
+                    };
                     let asset_path = background
                         .stored_asset_path
                         .as_deref()
                         .or(background.asset_path.as_deref());
                     let texture = if background.kind == "image" {
-                        thumbnail
-                            .as_deref()
-                            .and_then(|path| app.images.texture(ui.ctx(), path))
-                            .or_else(|| {
-                                asset_path.and_then(|path| app.images.texture(ui.ctx(), path))
-                            })
+                        thumbnail.or_else(|| {
+                            asset_path.and_then(|path| app.images.texture(ui.ctx(), path))
+                        })
                     } else {
-                        None
+                        thumbnail
                     };
                     if let Some(texture) = texture {
                         let dest = crate::assets::fit_rect(
@@ -3576,6 +3631,9 @@ fn draw_background_grid(app: &mut NativeApp, ui: &mut Ui) {
                             app.background_anchor = Some(background.id.clone());
                             app.selected_background_id = Some(background.id.clone());
                             selected = Some(background.id.clone());
+                            if app.vj_one_click && !background.missing {
+                                vj_id = Some(background.id.clone());
+                            }
                         }
                     }
                     response.context_menu(|ui| {
@@ -3595,7 +3653,11 @@ fn draw_background_grid(app: &mut NativeApp, ui: &mut Ui) {
                             }
                             ui.separator();
                         }
-                        if ui.button("Pakai sebagai VJ Live").clicked() {
+                        if ui
+                            .add_enabled(!background.missing, Button::new("Pakai sebagai VJ Live"))
+                            .disabled_hint("Berkas Latar hilang.")
+                            .clicked()
+                        {
                             vj_id = Some(background.id.clone());
                             ui.close();
                         }
@@ -3630,80 +3692,39 @@ fn draw_background_grid(app: &mut NativeApp, ui: &mut Ui) {
     if let Some(id) = global_id {
         app.request(AppAction::SetGlobalBackground(id));
     }
-    if create_background {
-        app.open_background_editor(None);
-    }
+}
+
+fn output_status(name: &str, open: bool) -> String {
+    format!("{name} {}", if open { "aktif" } else { "nonaktif" })
 }
 
 fn draw_status(app: &mut NativeApp, ui: &mut Ui) {
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     ui.horizontal(|ui| {
-        if let Some(schedule) = &app.schedule {
-            ui.label(RichText::new(&schedule.title).size(11.0).color(p.text));
-            let count = schedule.items.len();
-            ui.label(
-                RichText::new(format!("{count} item"))
-                    .size(10.5)
-                    .color(p.muted),
+        for (name, open, monitor) in [
+            (
+                "Audiens",
+                app.audience_open,
+                app.audience_monitor.as_deref(),
+            ),
+            ("Panggung", app.stage_open, app.stage_monitor.as_deref()),
+        ] {
+            let status = ui.label(
+                RichText::new(output_status(name, open))
+                    .size(11.0)
+                    .color(if open { p.ok } else { p.muted }),
             );
-        } else {
-            ui.label(RichText::new("Tidak ada jadwal").size(11.0).color(p.muted));
-        }
-        ui.separator();
-        if let Some(item) = app.selected_item() {
-            ui.label(
-                RichText::new(fit_text(
-                    ui,
-                    item.snapshot.title(),
-                    FontId::new(11.0, FontFamily::Proportional),
-                    320.0,
-                ))
-                .size(11.0)
-                .color(p.text),
-            );
+            if let Some(screen) = app.monitor_for_key(monitor) {
+                status.on_hover_text(&screen.name);
+            }
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.label(
                 RichText::new(chrono::Local::now().format("%H:%M:%S").to_string())
-                    .size(10.5)
+                    .size(11.0)
                     .monospace()
                     .color(p.muted),
             );
-            ui.separator();
-            let audience = app
-                .monitor_for_key(app.audience_monitor.as_deref())
-                .map(|m| m.name.as_str())
-                .unwrap_or("—");
-            ui.label(
-                RichText::new(format!("AUD: {audience}"))
-                    .size(10.0)
-                    .color(p.faint),
-            );
-            ui.separator();
-            let live = app.control.as_ref().and_then(|c| c.live.as_ref()).is_some();
-            ui.label(
-                RichText::new(if live { "LIVE" } else { "PREVIEW" })
-                    .size(10.0)
-                    .strong()
-                    .color(if live { p.live } else { p.blue }),
-            );
-            ui.separator();
-            let locked = app.settings.layout_locked;
-            if ui
-                .selectable_label(
-                    locked,
-                    RichText::new(if locked {
-                        "Kolom terkunci"
-                    } else {
-                        "Kolom bebas"
-                    })
-                    .size(10.0),
-                )
-                .on_hover_text("Klik untuk mengunci / melepas garis pemisah kolom")
-                .clicked()
-            {
-                app.set_layout_locked(!locked);
-            }
         });
     });
 }
@@ -3777,7 +3798,7 @@ fn media_transport(
     duration_ms: Option<i64>,
     attached_audio: bool,
 ) {
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     let player = if attached_audio {
         app.live_audio.as_ref()
     } else {
@@ -3964,4 +3985,73 @@ fn default_schedule_title() -> String {
 
 fn default_service_date() -> String {
     chrono::Local::now().format("%Y-%m-%d").to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn output_status_shows_visibility_without_monitor_details() {
+        assert_eq!(output_status("Audiens", true), "Audiens aktif");
+        assert_eq!(output_status("Panggung", false), "Panggung nonaktif");
+    }
+
+    #[test]
+    fn live_slide_grid_shows_eleven_slides_in_three_rows_at_reference_width() {
+        assert_eq!(11_usize.div_ceil(live_slide_columns(535.0)), 3);
+        assert_eq!(live_slide_columns(300.0), 3);
+        assert!(live_slide_columns(160.0) >= 1);
+    }
+
+    #[test]
+    fn compact_thumbnail_grid_shows_more_choices_with_room_to_spare() {
+        assert_eq!(background_columns(640.0, 105.0), 6);
+        assert_eq!(background_columns(640.0, 70.0), 9);
+        assert_eq!(background_columns(640.0, 170.0), 3);
+        assert_eq!(background_columns(80.0, 170.0), 1);
+    }
+
+    #[test]
+    fn background_grid_keeps_three_tiles_in_a_compact_live_panel() {
+        assert_eq!(background_columns(320.0, 105.0), 3);
+        assert_eq!(background_columns(460.0, 105.0), 4);
+    }
+
+    #[test]
+    fn verse_chorus_and_bridge_have_distinct_markers_in_both_themes() {
+        for palette in [theme::Palette::dark(), theme::Palette::light()] {
+            let verse = section_color("verse", &palette);
+            let chorus = section_color("chorus", &palette);
+            let bridge = section_color("bridge", &palette);
+            assert_ne!(verse, chorus);
+            assert_ne!(verse, bridge);
+            assert_ne!(chorus, bridge);
+            assert_eq!(section_color("custom", &palette), palette.muted);
+        }
+    }
+
+    #[test]
+    fn live_list_and_bottom_panel_share_the_window_at_supported_scales() {
+        for height in [320.0, 420.0, 620.0] {
+            let (min, default, max) = live_panel_sizes(height);
+            assert!(min <= default && default <= max);
+            assert!(default >= height * 0.45);
+            assert!(height - max >= height * 0.30);
+        }
+    }
+
+    #[test]
+    fn media_preview_activates_on_the_first_click() {
+        assert!(matches!(
+            media_tile_action("video-b", true),
+            Some(AppAction::PreviewMedia(id)) if id == "video-b"
+        ));
+        assert!(media_tile_action("video-b", false).is_none());
+    }
+
+    #[test]
+    fn live_dock_starts_on_monitor() {
+        assert!(matches!(LiveBrowserTab::default(), LiveBrowserTab::Monitor));
+    }
 }

@@ -1,8 +1,12 @@
-# Anggur Baru Worship Deck 2.0
+# Anggur Baru Worship Deck 1.0.0
+
+**Pertama kali bertugas?** Buka [Panduan pemula](docs/PANDUAN.md) untuk latihan dua slide atau [lembar cepat](docs/CEPAT.md) untuk urutan ibadah. Keduanya tersedia tanpa internet di **Bantuan → Panduan** dan sebagai PANDUAN.txt serta CEPAT.txt di folder aplikasi.
+
+[Unduh untuk Windows 10/11 x64](https://github.com/joelhkbn/anggurbaru-worshipdeck/releases/tag/v1.0.0). Gunakan setup.exe untuk instalasi atau ekstrak seluruh ZIP portable. Paket Alkitab AYT disertakan sesuai ketentuan nonkomersial dan atribusi di folder bibles.
 
 Aplikasi presentasi ibadah **native Windows** untuk operator tunggal. Schedule, Preview, Live, output audiens, dan monitor panggung berjalan sebagai aplikasi Rust native (egui + wgpu + Media Foundation + WASAPI) — **bukan** WebView2, Tauri, Electron, atau aplikasi browser.
 
-Tampilan mengikuti alur EasyWorship 2009: Schedule + Pustaka di kiri, daftar slide di atas kanvas Preview besar di tengah, serta Live dengan browser Media/Latar di bawahnya.
+Tampilan mengikuti alur EasyWorship 2009: Jadwal + Pustaka di kiri, daftar slide di atas kanvas Preview besar di tengah, serta Live dengan tab Monitor/Latar di bawahnya.
 
 ![Workspace native](docs/screenshots/native-control.png)
 
@@ -17,17 +21,21 @@ Tampilan mengikuti alur EasyWorship 2009: Schedule + Pustaka di kiri, daftar sli
 - **Lagu** — editor lagu native, metadata, CCLI, favorit, parser lirik `[Verse 1]`, `[Chorus]`, `[Bridge]`, style per lagu, pemeliharaan style slide lama.
 - **Impor EasyWorship 2009** — baca `Songs.DB`/`Songs.MB`/`Songs.VAL` atau arsip `.dat` secara **read-only** tanpa BDE; lirik RTF dikonversi menjadi slide, metadata dan gaya dasar dipetakan, duplikat dapat dilewati.
 - **Impor jadwal `.ews`** — membaca header, record v5, dan blob lirik zlib EasyWorship secara read-only; lagu dimasukkan ke pustaka dan jadwal baru dengan urutan yang dipertahankan. Item Alkitab/media/PowerPoint/DVD/audio dilewati dengan peringatan (belum ditebak).
-- **Alkitab** — paket bawaan **AYT (Indonesia)** dan **WEB (English)** dengan atribusi/lisensi, impor JSON berlisensi, impor **`.ewb` EasyWorship** (66 kitab, teks zlib/cp1252) dengan metadata lisensi yang wajib diisi pengguna, multi-versi, **pencarian referensi/kata kunci realtime**, tampilan **satu pasal penuh** yang dapat digulir dengan **highlight kata kunci**, navigasi pasal dan hasil pencarian. **Pratinjau ayat tanpa mengubah jadwal** dan langsung siap Go Live (klik dua kali ayat: Preview, klik dua kali lagi: Live); **pilih beberapa ayat** dengan klik ayat bersebelahan, **Shift+klik** untuk rentang, atau **Ctrl+klik** untuk menambah/menghapus, lalu ayat-ayat tersebut menjadi **satu slide gabungan** dengan referensi rentang (mis. `Kejadian 18:1-2`); **+ Jadwal** menambahkan ke jadwal, satu/beberapa ayat per slide, referensi opsional. **Teks ayat dapat dipilih dan disalin** (Ctrl+C atau tombol **Salin**).
+- **Alkitab** — paket bawaan **AYT (Indonesia)** dan **WEB (English)** dengan atribusi/lisensi, impor JSON berlisensi, impor **`.ewb` EasyWorship** (66 kitab, teks zlib/cp1252) dengan metadata lisensi yang wajib diisi pengguna, multi-versi, **pencarian referensi/kata kunci realtime**, tampilan **satu pasal penuh** yang dapat digulir dengan **highlight kata kunci**, navigasi pasal dan hasil pencarian. **Pratinjau ayat tanpa mengubah jadwal** dan langsung siap Go Live (sekali klik ayat: Preview, F5: Live); **pilih beberapa ayat** dengan klik ayat bersebelahan, **Shift+klik** untuk rentang, atau **Ctrl+klik** untuk menambah/menghapus, lalu ayat-ayat tersebut menjadi **satu slide gabungan** dengan referensi rentang (mis. `Kejadian 18:1-2`); **+ Jadwal** menambahkan ke jadwal, satu/beberapa ayat per slide, referensi opsional. **Teks ayat dapat dipilih dan disalin** (Ctrl+C atau tombol **Salin**).
 - **Bandingkan 2 versi** — tampilkan referensi yang sama dalam dua terjemahan sekaligus, baik bertumpuk di panel maupun di jendela perbandingan dua kolom; dapat menambahkan keduanya ke jadwal sebagai dua item berurutan.
 - **Media** — impor gambar/video/audio asli; pustaka terkelola; video H.264/AAC MP4, audio MP3/WAV; playback Media Foundation + WASAPI; fit/volume; hapus dengan cek pemakaian. **Video media diputar sekali (tidak loop)**; **audio latar dapat diulang**. **Video di Preview hanya menampilkan thumbnail/frame pertama**; audio/video diputar hanya saat Live.
 - **Latar** — warna, gradasi, gambar, video; latar global; override per item; VJ background Live. **Video latar dan VJ loop secara default.**
 - **Alert** — pusat alert dengan kategori, prioritas, statis/berjalan, preset, alert khusus panggung.
 - **Proyek & backup** — proyek portabel `.abw`, backup pustaka `.abbackup`, cadangan otomatis harian, restore pustaka, crash/session recovery.
 - **Pemeriksa jadwal** — error/warning/info untuk item kosong, aset hilang, snapshot rusak, latar/audio bermasalah; buka item dan relink aset.
-- **Pengaturan native** — tema gelap/terang, **skala antarmuka 100–175% (default 100%)**, tipografi lagu/ayat, auto-fit, output/transisi/aspect/margin, logo, monitor audiens/panggung, jam/catatan panggung, volume, backup.
+- **Pengaturan → Tampilan** — pilih tema Gelap atau Terang dan palet Anggur, Samudra, Hutan, atau Senja. Periksa contoh warna, aktifkan atau matikan **Gradasi bergerak**, lalu klik **Simpan**. Pilihan ini berlaku di ruang kerja operator.
+- **Pengaturan → Performa** — Hemat membekukan gradasi. Seimbang mengurangi permintaan gambar ulang saat Live. Performa tinggi meminta gambar ulang terus-menerus jika gradasi aktif. **Terapkan** menyimpan sambil membuka dialog, **Simpan** menyimpan dan menutupnya.
+- **Latar Live Mandiri** — pilih thumbnail di tab Latar lalu tekan **VJ**, atau aktifkan **VJ sekali klik**. Saat belum ada item Live, Latar langsung tayang dan Preview tetap siap. **Reset VJ** atau **Stop Live** mengakhiri Latar Live Mandiri. Ukuran thumbnail berlaku selama sesi berjalan.
+- **Go Live** memprioritaskan Latar Preview, lalu Latar khusus item Jadwal, Latar Live sebelumnya, dan Latar global. Latar yang tertutup gambar atau video Media mandiri tidak diteruskan. Atur **Batalkan Clear saat pindah slide** di **Live & Transisi** bila teks perlu muncul saat berganti slide.
+- **Pengaturan native** — **skala antarmuka 100–175% (default 100%)**, tipografi lagu/ayat, auto-fit, output/transisi/aspect/margin, logo, monitor audiens/panggung, jam/catatan panggung, volume, backup.
 - **Pintasan papan tuts** — lihat tabel di bawah; nonaktif saat fokus di kolom teks atau dialog terbuka.
-- **Tata letak fleksibel** — batas Schedule/Pustaka, daftar slide/kanvas Preview, dan Live/browser dapat digeser; kunci tata letak dari status bar atau menu **Alat** agar ukuran tidak berubah. **Alat → Atur ulang tata letak** mengembalikan susunan awal.
-- **Toolbar ikon** — aksi utama (jadwal, buka/simpan, tambah lagu/ayat/media, periksa, alert, latar, pengaturan) tampil sebagai ikon dengan tooltip; label teks tidak memenuhi toolbar.
+- **Tata letak fleksibel** — batas Schedule/Pustaka, daftar slide/kanvas Preview, dan Live/browser dapat digeser; kunci tata letak dari menu **Alat** agar ukuran tidak berubah. **Alat → Atur ulang tata letak** mengembalikan susunan awal.
+- **Toolbar** — Baru, Buka, Simpan, Alert, Pengaturan, Transisi, Go Live, Logo, Clear dan Black. Akses Lagu, Alkitab dan Media dari Pustaka, Latar dari panel Live, dan Periksa jadwal dari menu Jadwal. Bilah status menampilkan Audiens, Panggung dan jam. Arahkan penunjuk ke status layar untuk melihat nama monitor.
 
 ![Impor lagu EasyWorship 2009](docs/screenshots/native-easyworship-import.png)
 
@@ -55,16 +63,16 @@ cargo run -p worship-deck-native
 Release:
 
 ```powershell
-cargo build --release -p worship-deck-native
+cargo build --release --locked -p worship-deck-native
 .\target\release\worship-deck-native.exe
 ```
 
-Atau gunakan installer di `installer/Anggur Baru Worship Deck_2.0.0_x64-setup.exe`.
+Atau gunakan installer di `installer/Anggur-Baru-Worship-Deck_1.0.0_x64-setup.exe`.
 
 ## Alur kerja singkat
 
 1. **Berkas → Buka jadwal** atau buat jadwal baru.
-2. Di **Pustaka** kiri, pilih Lagu atau Alkitab. Media dan Latar ada di browser bawah panel **Live**.
+2. Di **Pustaka** kiri, klik Lagu, ayat, atau kartu Media untuk memuatnya ke Preview. Gunakan **+ Jadwal** untuk menambahkan materi ke Jadwal. Tab **Latar** ada di bawah panel **Live**.
 3. Klik baris di daftar slide Preview (atau `< Slide` / `Slide >`) untuk menyiapkan slide; kanvas besar di bawah menampilkan hasilnya. Video di Preview sengaja diam (poster) dan baru diputar setelah Live.
 4. Tekan **GO LIVE** atau F5 untuk menayangkan item Preview. Output audiens dibuka otomatis bila ada monitor tambahan.
 5. Gunakan navigasi Live, chip bagian, dan transport media/audio. **Layar ▾** di header Live mengatur output audiens/panggung, mode layar penuh/jendela, dan monitor.
@@ -73,7 +81,7 @@ Atau gunakan installer di `installer/Anggur Baru Worship Deck_2.0.0_x64-setup.ex
 
 ### Impor contoh
 
-Data contoh tersedia di `sample-project/`:
+Data contoh tersedia di folder `samples` dalam paket rilis dan `sample-project` di repositori.
 
 - `Anggur_Baru_Sample.abw` — proyek jadwal demo berisi lagu/ayat/media original.
 - `sample-songs.json`, `sample-bible.json` — contoh impor pustaka.
@@ -116,7 +124,7 @@ Pilih **Jadwal → Impor jadwal EasyWorship (.ews)…**, pilih berkas, lalu setu
 - Paket Alkitab bawaan ada di folder `bibles/` aplikasi; data diimpor ke SQLite atas persetujuan pengguna. AYT non-komersial, WEB public domain.
 - Database SQLite WAL + foreign key + migrasi; data dari versi desktop sebelumnya tetap dapat dibuka.
 - Aplikasi **offline**: tidak ada telemetry, cloud, API key, akun, atau permintaan jaringan. Media, lirik, dan Alkitab sepenuhnya milik pengguna.
-- Backup otomatis harian (dapat diatur), backup manual, restore pustaka, dan proyek `.abw` portabel.
+- Cadangan otomatis berjalan di latar belakang setelah jendela terbuka. Pemeriksaan berlangsung tiap jam. Cadangan otomatis dibuat jika tidak ada cadangan otomatis atau manual yang berhasil dalam 24 jam terakhir. Live menjeda pekerjaan hingga Stop Live. Gunakan cadangan manual dan pemulihan di luar ibadah.
 - Catatan panggung dan alert panggung disaring dari snapshot audiens; tidak pernah ditampilkan di output jemaat.
 - Saat keluar normal, penanda sesi dibersihkan; jika aplikasi berhenti abnormal, jadwal terakhir dipulihkan saat start.
 

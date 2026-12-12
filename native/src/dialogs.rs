@@ -65,6 +65,9 @@ pub fn show(app: &mut NativeApp, ctx: &egui::Context) {
         Dialog::ConfirmLibraryRestore { path } => {
             close = crate::dialogs_extra::confirm_restore_library(app, ctx, path);
         }
+        Dialog::ConfirmBibleVersionDelete { id, name } => {
+            close = crate::dialogs_extra::confirm_delete_bible_version(app, ctx, id, name);
+        }
         Dialog::Alerts => {
             close = crate::dialogs_extra::alerts_window(app, ctx);
         }
@@ -102,6 +105,9 @@ pub fn show(app: &mut NativeApp, ctx: &egui::Context) {
         Dialog::Shortcuts => {
             close = shortcuts_dialog(app, ctx);
         }
+        Dialog::Guide { query, selected } => {
+            close = guide_dialog(app, ctx, query, selected);
+        }
     }
     if escape {
         close = true;
@@ -120,7 +126,7 @@ fn modal_frame(p: &theme::Palette) -> Frame {
 
 fn schedules_dialog(app: &mut NativeApp, ctx: &egui::Context) -> bool {
     let mut close = false;
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     if app.dirty_schedules {
         // Keep the list current without blocking this frame.
         if let Some(service) = app.service_ref() {
@@ -142,11 +148,6 @@ fn schedules_dialog(app: &mut NativeApp, ctx: &egui::Context) -> bool {
                     }
                 });
             });
-            ui.label(
-                RichText::new("Pilih jadwal untuk dibuka. Jadwal tersimpan lokal di pustaka.")
-                    .small()
-                    .color(p.muted),
-            );
             ui.add_space(8.0);
             ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
                 if app.schedule_list.is_empty() {
@@ -207,7 +208,7 @@ fn new_schedule_dialog(
     form: &mut NewScheduleForm,
 ) -> bool {
     let mut close = false;
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     egui::Modal::new(egui::Id::unique("new-schedule-modal"))
         .frame(modal_frame(&p))
         .show(ctx, |ui| {
@@ -239,7 +240,7 @@ fn new_schedule_dialog(
             ui.horizontal(|ui| {
                 if ui
                     .add(
-                        Button::new(RichText::new("Buat Jadwal").strong().color(Color32::BLACK))
+                        Button::new(RichText::new("Buat Jadwal").strong().color(p.on_accent))
                             .fill(p.accent),
                     )
                     .clicked()
@@ -278,7 +279,7 @@ fn labeled_field(ui: &mut Ui, label: &str, value: &mut String) {
 
 fn song_editor_dialog(app: &mut NativeApp, ctx: &egui::Context, form: &mut SongEditorForm) -> bool {
     let mut close = false;
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     let mut open = true;
     let slides = WorshipService::parse_lyrics(&form.lyrics);
     egui::Window::new(if form.editing_id.is_some() {
@@ -356,7 +357,7 @@ fn song_editor_dialog(app: &mut NativeApp, ctx: &egui::Context, form: &mut SongE
         ui.horizontal(|ui| {
             if ui
                 .add(
-                    Button::new(RichText::new("Simpan").strong().color(Color32::BLACK))
+                    Button::new(RichText::new("Simpan").strong().color(p.on_accent))
                         .fill(p.accent),
                 )
                 .clicked()
@@ -419,7 +420,7 @@ fn song_editor_dialog(app: &mut NativeApp, ctx: &egui::Context, form: &mut SongE
 
 fn confirm_delete_song(app: &mut NativeApp, ctx: &egui::Context, id: &str, title: &str) -> bool {
     let mut close = false;
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     egui::Modal::new(egui::Id::unique("confirm-song-delete"))
         .frame(modal_frame(&p))
         .show(ctx, |ui| {
@@ -449,14 +450,60 @@ fn confirm_delete_song(app: &mut NativeApp, ctx: &egui::Context, id: &str, title
     close
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum SettingsPage {
+    Display,
+    Live,
+    Audience,
+    Stage,
+    Songs,
+    Scripture,
+    Performance,
+    Storage,
+}
+
+impl SettingsPage {
+    const ALL: [(Self, &'static str); 8] = [
+        (Self::Display, "Tampilan"),
+        (Self::Live, "Live & Transisi"),
+        (Self::Audience, "Audiens"),
+        (Self::Stage, "Panggung"),
+        (Self::Songs, "Lagu"),
+        (Self::Scripture, "Alkitab"),
+        (Self::Performance, "Performa"),
+        (Self::Storage, "Penyimpanan"),
+    ];
+
+    fn navigation(&mut self, ui: &mut Ui) {
+        for (page, label) in Self::ALL {
+            ui.selectable_value(self, page, label);
+        }
+    }
+}
+
+fn settings_body_height(available: f32, viewport: f32) -> f32 {
+    (available - 66.0).min(viewport - 145.0).max(115.0)
+}
+
+#[test]
+fn settings_reserves_visible_space_for_title_and_actions() {
+    for viewport in [400.0, 580.0, 800.0] {
+        assert!(settings_body_height(900.0, viewport) <= viewport - 130.0);
+    }
+}
+
 fn settings_dialog(app: &mut NativeApp, ctx: &egui::Context, draft: &mut SettingsDraft) -> bool {
     let mut close = false;
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     let mut open = true;
+    let page_id = egui::Id::unique("operator-settings-page");
+    let mut page = ctx
+        .data(|data| data.get_temp(page_id))
+        .unwrap_or(SettingsPage::Display);
     egui::Window::new("Pengaturan Worship Deck")
         .open(&mut open)
-        .default_size([660.0, 700.0])
-        .min_width(560.0)
+        .default_size([690.0, 470.0])
+        .min_width(340.0)
         .resizable(true)
         .collapsible(false)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
@@ -464,249 +511,60 @@ fn settings_dialog(app: &mut NativeApp, ctx: &egui::Context, draft: &mut Setting
             if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                 close = true;
             }
-            ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .max_height(560.0)
-                .show(ui, |ui| {
-                    ui.label(RichText::new("TAMPILAN").small().strong().color(p.accent));
-                    egui::Grid::new("display-settings")
-                        .num_columns(3)
-                        .spacing([12.0, 8.0])
-                        .show(ui, |ui| {
-                            ui.label("Tema");
-                            ComboBox::from_id_salt("theme")
-                                .selected_text(match draft.settings.theme.as_str() {
-                                    "light" => "Terang",
-                                    _ => "Gelap",
-                                })
-                                .show_ui(ui, |ui| {
-                                    ui.selectable_value(
-                                        &mut draft.settings.theme,
-                                        "dark".into(),
-                                        "Gelap",
-                                    );
-                                    ui.selectable_value(
-                                        &mut draft.settings.theme,
-                                        "light".into(),
-                                        "Terang",
-                                    );
-                                });
-                            ui.end_row();
-                            ui.label("Skala antarmuka");
-                            ComboBox::from_id_salt("ui-scale")
-                                .selected_text(format!("{:.0}%", draft.settings.ui_scale * 100.0))
-                                .show_ui(ui, |ui| {
-                                    for scale in [1.0_f32, 1.1, 1.25, 1.5, 1.75] {
-                                        ui.selectable_value(
-                                            &mut draft.settings.ui_scale,
-                                            scale,
-                                            format!("{:.0}%", scale * 100.0),
-                                        );
-                                    }
-                                });
-                            ui.end_row();
-                            ui.label("Label bagian");
-                            ui.checkbox(
-                                &mut draft.settings.show_slide_labels,
-                                "Tampilkan Verse/Chorus",
-                            );
-                            ui.end_row();
-                            ui.label("Auto-fit minimum");
-                            ui.add(
-                                egui::DragValue::new(&mut draft.settings.auto_fit_min_px)
-                                    .range(12..=120)
-                                    .suffix(" px"),
-                            );
-                            ui.end_row();
-                        });
-                    ui.add_space(10.0);
-                    ui.separator();
-                    ui.label(RichText::new("OUTPUT").small().strong().color(p.accent));
-                    egui::Grid::new("output-settings")
-                        .num_columns(3)
-                        .spacing([12.0, 8.0])
-                        .show(ui, |ui| {
-                            ui.label("Transisi");
-                            ComboBox::from_id_salt("transition")
-                                .selected_text(if draft.settings.transition.kind == "fade" {
-                                    "Fade"
-                                } else {
-                                    "Cut"
-                                })
-                                .show_ui(ui, |ui| {
-                                    ui.selectable_value(
-                                        &mut draft.settings.transition.kind,
-                                        "cut".into(),
-                                        "Cut",
-                                    );
-                                    ui.selectable_value(
-                                        &mut draft.settings.transition.kind,
-                                        "fade".into(),
-                                        "Fade",
-                                    );
-                                });
-                            ui.end_row();
-                            ui.label("Durasi transisi");
-                            ui.add(
-                                egui::Slider::new(
-                                    &mut draft.settings.transition.duration_ms,
-                                    0..=5000,
-                                )
-                                .suffix(" ms"),
-                            );
-                            ui.end_row();
-                            ui.label("Rasio output");
-                            ComboBox::from_id_salt("aspect")
-                                .selected_text(match draft.settings.output_aspect.as_str() {
-                                    "16:9" => "16:9",
-                                    "4:3" => "4:3",
-                                    _ => "Otomatis",
-                                })
-                                .show_ui(ui, |ui| {
-                                    ui.selectable_value(
-                                        &mut draft.settings.output_aspect,
-                                        "auto".into(),
-                                        "Otomatis",
-                                    );
-                                    ui.selectable_value(
-                                        &mut draft.settings.output_aspect,
-                                        "16:9".into(),
-                                        "16:9",
-                                    );
-                                    ui.selectable_value(
-                                        &mut draft.settings.output_aspect,
-                                        "4:3".into(),
-                                        "4:3",
-                                    );
-                                });
-                            ui.end_row();
-                            ui.label("Safe margin");
-                            ui.add(
-                                egui::Slider::new(&mut draft.settings.safe_margin_pct, 0.0..=15.0)
-                                    .suffix(" %"),
-                            );
-                            ui.end_row();
-                            ui.label("Volume utama");
-                            ui.add(
-                                egui::Slider::new(&mut draft.settings.master_volume, 0.0..=1.0)
-                                    .show_value(true),
-                            );
-                            ui.end_row();
-                            ui.label("Logo kustom");
-                            ui.horizontal(|ui| {
-                                ui.add(
-                                    TextEdit::singleline(&mut draft.logo_path)
-                                        .desired_width(260.0)
-                                        .hint_text("Kosongkan untuk logo bawaan"),
-                                );
-                                if ui.button("Pilih…").clicked() {
-                                    if let Some(path) = platform::pick_file(
-                                        "Pilih logo",
-                                        "Gambar",
-                                        &["png", "jpg", "jpeg", "webp", "bmp"],
-                                    ) {
-                                        draft.logo_path = path.display().to_string();
-                                    }
-                                }
+            let sidebar = ui.available_width() >= 610.0 && ui.available_height() >= 350.0;
+            if !sidebar {
+                ui.horizontal_wrapped(|ui| page.navigation(ui));
+                ui.separator();
+            }
+            let navigation_height = ui.min_rect().height();
+            let height = settings_body_height(
+                ui.available_height(),
+                ctx.content_rect().height() - navigation_height,
+            );
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), height),
+                egui::Layout::left_to_right(Align::Min),
+                |ui| {
+                    if sidebar {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(134.0, height),
+                            egui::Layout::top_down_justified(Align::Min),
+                            |ui| {
+                                page.navigation(ui);
+                            },
+                        );
+                        ui.separator();
+                    }
+                    ui.vertical(|ui| {
+                        ui.set_height(height);
+                        ScrollArea::both()
+                            .id_salt(("settings-scroll", page))
+                            .auto_shrink([false, false])
+                            .max_height(height)
+                            .show(ui, |ui| {
+                                ui.push_id(page, |ui| settings_page(app, ui, draft, page));
                             });
-                            ui.end_row();
-                            ui.label("Monitor audiens");
-                            monitor_combo(
-                                ui,
-                                &app.monitors,
-                                &mut draft.settings.audience_monitor,
-                                "aud",
-                            );
-                            ui.end_row();
-                            ui.label("Monitor panggung");
-                            monitor_combo(
-                                ui,
-                                &app.monitors,
-                                &mut draft.settings.stage_monitor,
-                                "stage",
-                            );
-                            ui.end_row();
-                        });
-                    ui.add_space(10.0);
-                    ui.separator();
-                    ui.label(
-                        RichText::new("PANGGUNG / FOLDBACK")
-                            .small()
-                            .strong()
-                            .color(p.accent),
-                    );
-                    ui.horizontal(|ui| {
-                        ui.checkbox(&mut draft.settings.stage_show_notes, "Tampilkan catatan");
-                        ui.checkbox(&mut draft.settings.stage_clock_24h, "Jam 24 jam");
                     });
-                    ui.add_space(10.0);
-                    ui.separator();
-                    ui.collapsing(RichText::new("Tipografi lagu").color(p.text), |ui| {
-                        style_editor(ui, &mut draft.settings.song_style, &p);
-                    });
-                    ui.collapsing(RichText::new("Tipografi ayat").color(p.text), |ui| {
-                        style_editor(ui, &mut draft.settings.scripture_style, &p);
-                    });
-                    ui.add_space(10.0);
-                    ui.separator();
-                    ui.label(RichText::new("CADANGAN").small().strong().color(p.accent));
-                    ui.horizontal(|ui| {
-                        ui.checkbox(
-                            &mut draft.settings.backup_auto_daily,
-                            "Cadangkan otomatis setiap hari",
-                        );
-                        ui.add(
-                            egui::DragValue::new(&mut draft.settings.max_backup_count)
-                                .range(1..=100)
-                                .suffix(" berkas"),
-                        );
-                        if ui.button("Cadangkan sekarang").clicked() {
-                            if let Some(service) = app.service_ref() {
-                                match service.create_backup_now() {
-                                    Ok(record) => app.toast(
-                                        format!("Cadangan dibuat: {}", record.path),
-                                        ToastKind::Success,
-                                    ),
-                                    Err(error) => app.error(error),
-                                }
-                            }
-                        }
-                    });
-                    ui.add_space(10.0);
-                    ui.separator();
-                    ui.label(RichText::new("DATA").small().strong().color(p.accent));
-                    ui.label(
-                        RichText::new(
-                            app.data_paths
-                                .as_ref()
-                                .map(|p| p.root.display().to_string())
-                                .unwrap_or_default(),
-                        )
-                        .small()
-                        .color(p.muted),
-                    );
-                    ui.horizontal(|ui| {
-                        if ui.button("Buka folder data").clicked() {
-                            app.request(AppAction::OpenDataFolder);
-                        }
-                    });
-                });
+                },
+            );
+            ctx.data_mut(|data| data.insert_temp(page_id, page));
             ui.add_space(10.0);
             ui.separator();
             ui.horizontal(|ui| {
-                if ui
+                let save = ui
                     .add(
-                        Button::new(RichText::new("Simpan").strong().color(Color32::BLACK))
+                        Button::new(RichText::new("Simpan").strong().color(p.on_accent))
                             .fill(p.accent),
                     )
-                    .clicked()
-                {
+                    .clicked();
+                let apply = ui.button("Terapkan").clicked();
+                if save || apply {
                     draft.settings.logo_path =
                         Some(draft.logo_path.trim().to_string()).filter(|value| !value.is_empty());
                     match draft.settings.validate() {
                         Ok(()) => {
                             app.request(AppAction::SaveSettings(Box::new(draft.settings.clone())));
-                            close = true;
+                            close = save;
                         }
                         Err(error) => app.error(error),
                     }
@@ -720,6 +578,306 @@ fn settings_dialog(app: &mut NativeApp, ctx: &egui::Context, draft: &mut Setting
         close = true;
     }
     close
+}
+
+fn settings_page(app: &mut NativeApp, ui: &mut Ui, draft: &mut SettingsDraft, page: SettingsPage) {
+    let p = app.theme.operator;
+    match page {
+        SettingsPage::Display => {
+            egui::Grid::new("display-settings")
+                .num_columns(2)
+                .spacing([12.0, 8.0])
+                .show(ui, |ui| {
+                    ui.label("Tema");
+                    ComboBox::from_id_salt("theme")
+                        .selected_text(match draft.settings.theme.as_str() {
+                            "light" => "Terang",
+                            _ => "Gelap",
+                        })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut draft.settings.theme, "dark".into(), "Gelap");
+                            ui.selectable_value(
+                                &mut draft.settings.theme,
+                                "light".into(),
+                                "Terang",
+                            );
+                        });
+                    ui.end_row();
+                    ui.label("Palet operator");
+                    ui.horizontal(|ui| {
+                        use worship_core::settings::OperatorPalette::*;
+                        for (palette, name) in [
+                            (Anggur, "Anggur"),
+                            (Samudra, "Samudra"),
+                            (Hutan, "Hutan"),
+                            (Senja, "Senja"),
+                        ] {
+                            ui.selectable_value(
+                                &mut draft.settings.operator_palette,
+                                palette,
+                                name,
+                            );
+                        }
+                    });
+                    ui.end_row();
+                    ui.label("Gradasi");
+                    ui.add_enabled(
+                        draft.settings.performance_mode != "economy",
+                        egui::Checkbox::new(
+                            &mut draft.settings.moving_gradient,
+                            "Gradasi bergerak",
+                        ),
+                    )
+                    .on_disabled_hover_text(
+                        "Mode Hemat membekukan gradasi. Ubah mode di Performa.",
+                    );
+                    ui.end_row();
+                    ui.label("Contoh");
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(300.0, 76.0), egui::Sense::hover());
+                    let sample = theme::Theme::new(&draft.settings, Vec::new()).operator;
+                    ui.painter().rect_filled(rect, 0, sample.bg);
+                    let live = app
+                        .control
+                        .as_ref()
+                        .is_some_and(|state| state.live.is_some());
+                    theme::schedule_gradient(ui.ctx(), &draft.settings, live);
+                    theme::paint_gradient(ui, rect, &draft.settings, 0.52);
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "Anggur Baru",
+                        egui::FontId::proportional(15.0),
+                        sample.text,
+                    );
+                    ui.end_row();
+                    ui.label("Skala antarmuka");
+                    ComboBox::from_id_salt("ui-scale")
+                        .selected_text(format!("{:.0}%", draft.settings.ui_scale * 100.0))
+                        .show_ui(ui, |ui| {
+                            for scale in [1.0_f32, 1.1, 1.25, 1.5, 1.75] {
+                                ui.selectable_value(
+                                    &mut draft.settings.ui_scale,
+                                    scale,
+                                    format!("{:.0}%", scale * 100.0),
+                                );
+                            }
+                        });
+                    ui.end_row();
+                });
+        }
+        SettingsPage::Live => {
+            egui::Grid::new("output-settings")
+                .num_columns(2)
+                .spacing([12.0, 8.0])
+                .show(ui, |ui| {
+                    ui.label("Transisi");
+                    ComboBox::from_id_salt("transition")
+                        .selected_text(if draft.settings.transition.kind == "fade" {
+                            "Fade"
+                        } else {
+                            "Cut"
+                        })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut draft.settings.transition.kind,
+                                "cut".into(),
+                                "Cut",
+                            );
+                            ui.selectable_value(
+                                &mut draft.settings.transition.kind,
+                                "fade".into(),
+                                "Fade",
+                            );
+                        });
+                    ui.end_row();
+                    ui.label("Durasi transisi");
+                    ui.add(
+                        egui::Slider::new(&mut draft.settings.transition.duration_ms, 0..=5000)
+                            .suffix(" ms"),
+                    );
+                    ui.end_row();
+                    ui.label("Volume utama");
+                    ui.add(
+                        egui::Slider::new(&mut draft.settings.master_volume, 0.0..=1.0)
+                            .show_value(true),
+                    );
+                    ui.end_row();
+                });
+            ui.add_space(10.0);
+            ui.checkbox(
+                &mut draft.settings.clear_on_slide_change,
+                "Batalkan Clear saat pindah slide",
+            )
+            .on_hover_text("Teks muncul kembali ketika slide Live berubah.");
+        }
+        SettingsPage::Audience => {
+            egui::Grid::new("audience-settings")
+                .num_columns(2)
+                .spacing([12.0, 8.0])
+                .show(ui, |ui| {
+                    ui.label("Rasio output");
+                    ComboBox::from_id_salt("aspect")
+                        .selected_text(match draft.settings.output_aspect.as_str() {
+                            "16:9" => "16:9",
+                            "4:3" => "4:3",
+                            _ => "Otomatis",
+                        })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut draft.settings.output_aspect,
+                                "auto".into(),
+                                "Otomatis",
+                            );
+                            ui.selectable_value(
+                                &mut draft.settings.output_aspect,
+                                "16:9".into(),
+                                "16:9",
+                            );
+                            ui.selectable_value(
+                                &mut draft.settings.output_aspect,
+                                "4:3".into(),
+                                "4:3",
+                            );
+                        });
+                    ui.end_row();
+                    ui.label("Margin aman");
+                    ui.add(
+                        egui::Slider::new(&mut draft.settings.safe_margin_pct, 0.0..=15.0)
+                            .suffix(" %"),
+                    );
+                    ui.end_row();
+                    ui.label("Logo kustom");
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            TextEdit::singleline(&mut draft.logo_path)
+                                .desired_width(200.0)
+                                .hint_text("Kosongkan untuk logo bawaan"),
+                        );
+                        if ui.button("Pilih…").clicked() {
+                            if let Some(path) = platform::pick_file(
+                                "Pilih logo",
+                                "Gambar",
+                                &["png", "jpg", "jpeg", "webp", "bmp"],
+                            ) {
+                                draft.logo_path = path.display().to_string();
+                            }
+                        }
+                    });
+                    ui.end_row();
+                    ui.label("Monitor audiens");
+                    monitor_combo(
+                        ui,
+                        &app.monitors,
+                        &mut draft.settings.audience_monitor,
+                        "aud",
+                    );
+                    ui.end_row();
+                    ui.label("Auto-fit minimum");
+                    ui.add(
+                        egui::DragValue::new(&mut draft.settings.auto_fit_min_px)
+                            .range(12..=120)
+                            .suffix(" px"),
+                    );
+                    ui.end_row();
+                });
+        }
+        SettingsPage::Stage => {
+            egui::Grid::new("stage-settings")
+                .num_columns(2)
+                .spacing([12.0, 8.0])
+                .show(ui, |ui| {
+                    ui.label("Monitor panggung");
+                    monitor_combo(
+                        ui,
+                        &app.monitors,
+                        &mut draft.settings.stage_monitor,
+                        "stage",
+                    );
+                    ui.end_row();
+                });
+            ui.add_space(10.0);
+            ui.checkbox(
+                &mut draft.settings.stage_show_notes,
+                "Tampilkan catatan di panggung",
+            );
+            ui.checkbox(&mut draft.settings.stage_clock_24h, "Gunakan format 24 jam");
+        }
+        SettingsPage::Songs => {
+            ui.checkbox(
+                &mut draft.settings.show_slide_labels,
+                "Tampilkan label bagian lagu",
+            );
+            ui.add_space(10.0);
+            style_editor(ui, &mut draft.settings.song_style, &p);
+        }
+        SettingsPage::Scripture => {
+            style_editor(ui, &mut draft.settings.scripture_style, &p);
+        }
+        SettingsPage::Performance => {
+            ui.label(RichText::new("Mode performa").strong());
+            for (value, label, description) in [
+                ("economy", "Hemat", "Bekukan gradasi ruang kerja."),
+                ("balanced", "Seimbang", "Kurangi gerakan gradasi saat Live."),
+                ("high", "Performa tinggi", "Ikuti laju penyegaran layar."),
+            ] {
+                ui.add_space(5.0);
+                ui.radio_value(
+                    &mut draft.settings.performance_mode,
+                    value.to_owned(),
+                    label,
+                )
+                .on_hover_text(description);
+            }
+            if !draft.settings.moving_gradient {
+                ui.separator();
+                ui.label("Gradasi bergerak dinonaktifkan di Tampilan.");
+            }
+        }
+        SettingsPage::Storage => {
+            ui.label(RichText::new("CADANGAN").small().strong().color(p.accent));
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(
+                    &mut draft.settings.backup_auto_daily,
+                    "Cadangkan otomatis setiap hari",
+                );
+                ui.add(
+                    egui::DragValue::new(&mut draft.settings.max_backup_count)
+                        .range(1..=100)
+                        .suffix(" berkas"),
+                );
+                if ui.button("Cadangkan sekarang").clicked() {
+                    if let Some(service) = app.service_ref() {
+                        match service.create_backup_now() {
+                            Ok(record) => app.toast(
+                                format!("Cadangan dibuat: {}", record.path),
+                                ToastKind::Success,
+                            ),
+                            Err(error) => app.error(error),
+                        }
+                    }
+                }
+            });
+            ui.add_space(10.0);
+            ui.separator();
+            ui.label(RichText::new("DATA").small().strong().color(p.accent));
+            ui.label(
+                RichText::new(
+                    app.data_paths
+                        .as_ref()
+                        .map(|p| p.root.display().to_string())
+                        .unwrap_or_default(),
+                )
+                .small()
+                .color(p.muted),
+            );
+            ui.horizontal(|ui| {
+                if ui.button("Buka folder data").clicked() {
+                    app.request(AppAction::OpenDataFolder);
+                }
+            });
+        }
+    }
 }
 
 fn monitor_combo(
@@ -843,7 +1001,7 @@ fn check_dialog(
     report: &mut worship_core::models::ScheduleCheckReport,
 ) -> bool {
     let mut close = false;
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     let mut locate: Option<String> = None;
     egui::Modal::new(egui::Id::unique("schedule-check-modal"))
         .frame(modal_frame(&p))
@@ -986,45 +1144,179 @@ fn check_dialog(
     close
 }
 
+struct GuideTopic {
+    title: &'static str,
+    body: &'static str,
+    quick: bool,
+    searchable: String,
+}
+
+impl GuideTopic {
+    fn matches(&self, query: &str) -> bool {
+        query
+            .split_whitespace()
+            .all(|word| self.searchable.contains(&word.to_lowercase()))
+    }
+}
+
+fn guide_topics() -> &'static [GuideTopic] {
+    static TOPICS: std::sync::LazyLock<Vec<GuideTopic>> = std::sync::LazyLock::new(|| {
+        let mut topics = Vec::new();
+        for (quick, document) in [
+            (false, include_str!("../../docs/PANDUAN.md")),
+            (true, include_str!("../../docs/CEPAT.md")),
+        ] {
+            for section in document.split("\n## ").skip(1) {
+                if let Some((title, body)) = section.split_once('\n') {
+                    topics.push(GuideTopic {
+                        title: title.trim(),
+                        body: body.trim(),
+                        quick,
+                        searchable: section.to_lowercase(),
+                    });
+                }
+            }
+        }
+        topics
+    });
+    &TOPICS
+}
+
+fn guide_dialog(
+    app: &NativeApp,
+    ctx: &egui::Context,
+    query: &mut String,
+    selected: &mut usize,
+) -> bool {
+    let mut open = true;
+    let p = app.theme.operator;
+    egui::Window::new("Panduan")
+        .open(&mut open)
+        .default_size([790.0, 500.0])
+        .min_size([350.0, 210.0])
+        .resizable(true)
+        .collapsible(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ctx, |ui| {
+            let search = ui.add(
+                TextEdit::singleline(query)
+                    .hint_text("Cari topik atau langkah…")
+                    .desired_width(f32::INFINITY),
+            );
+            let topics = guide_topics();
+            let matches: Vec<_> = topics
+                .iter()
+                .enumerate()
+                .filter(|(_, topic)| topic.matches(query))
+                .collect();
+            ui.separator();
+            let Some(&(first, _)) = matches.first() else {
+                ui.label("Topik tidak ditemukan.");
+                return;
+            };
+            if search.changed() || !matches.iter().any(|(index, _)| index == selected) {
+                *selected = first;
+            }
+            let height = ui.available_height().max(110.0);
+            let sidebar = (ui.available_width() * 0.31).clamp(120.0, 235.0);
+            ui.horizontal_top(|ui| {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(sidebar, height),
+                    egui::Layout::top_down_justified(Align::Min),
+                    |ui| {
+                        let mut nav = ScrollArea::vertical()
+                            .id_salt("guide-index")
+                            .max_height(height)
+                            .auto_shrink([false, false]);
+                        if search.changed() {
+                            nav = nav.vertical_scroll_offset(0.0);
+                        }
+                        nav.show(ui, |ui| {
+                            let mut group = None;
+                            for (index, topic) in matches {
+                                if group != Some(topic.quick) {
+                                    group = Some(topic.quick);
+                                    ui.add_space(4.0);
+                                    ui.label(
+                                        RichText::new(if topic.quick {
+                                            "LEMBAR CEPAT"
+                                        } else {
+                                            "PANDUAN"
+                                        })
+                                        .small()
+                                        .strong()
+                                        .color(p.accent),
+                                    );
+                                }
+                                ui.selectable_value(selected, index, topic.title);
+                            }
+                        });
+                    },
+                );
+                ui.separator();
+                let topic = &topics[*selected];
+                ui.vertical(|ui| {
+                    ScrollArea::vertical()
+                        .id_salt(("guide-steps", *selected))
+                        .max_height(height)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.heading(topic.title);
+                            ui.add_space(6.0);
+                            for line in topic.body.lines() {
+                                if line.trim().is_empty() {
+                                    ui.add_space(7.0);
+                                } else {
+                                    ui.add(
+                                        egui::Label::new(RichText::new(line).size(14.0))
+                                            .wrap()
+                                            .selectable(true),
+                                    );
+                                }
+                            }
+                        });
+                });
+            });
+        });
+    !open
+}
+
+#[test]
+fn guide_search_finds_operator_steps_in_both_offline_documents() {
+    let topics = guide_topics();
+    assert_eq!(topics[0].title, "Mulai di sini");
+    assert!(topics
+        .iter()
+        .any(|t| t.matches("proyektor SEBELUM") && t.quick));
+    assert!(topics.iter().any(|t| t.matches("go live") && !t.quick));
+    assert!(topics
+        .iter()
+        .all(|t| !t.body.is_empty() && !t.body.contains("## ")));
+    assert!(topics.iter().all(|t| !t.matches("qwertyzzz")));
+}
+
 fn about_dialog(app: &mut NativeApp, ctx: &egui::Context) -> bool {
     let mut close = false;
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     egui::Modal::new(egui::Id::unique("about-modal"))
         .frame(modal_frame(&p))
         .show(ctx, |ui| {
             ui.set_min_width(440.0);
             ui.vertical_centered(|ui| {
-                ui.label(RichText::new("✦").size(36.0).color(p.accent));
                 ui.heading("Anggur Baru Worship Deck");
                 ui.label(
-                    RichText::new("Native edition 2.0 • Rust + Media Foundation")
+                    RichText::new(concat!("v", env!("CARGO_PKG_VERSION")))
                         .small()
                         .color(p.muted),
                 );
             });
             ui.add_space(10.0);
-            ui.label(
-                "Aplikasi presentasi ibadah native untuk operator tunggal. Schedule, Preview, dan Live dipisahkan; output audiens dan panggung berjalan di jendela native terpisah.",
-            );
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new(
-                    "Offline sepenuhnya: tidak ada cloud, telemetry, atau API key. Konten lagu/Alkitab/media sepenuhnya milik pengguna.",
-                )
-                .small()
-                .color(p.muted),
-            );
+            ui.label("Aplikasi presentasi ibadah yang bekerja tanpa internet.");
             ui.add_space(8.0);
             egui::Grid::new("about-grid")
                 .num_columns(2)
                 .spacing([12.0, 4.0])
                 .show(ui, |ui| {
-                    ui.label(RichText::new("Versi").small().color(p.muted));
-                    ui.label(RichText::new(env!("CARGO_PKG_VERSION")).small());
-                    ui.end_row();
-                    ui.label(RichText::new("Core").small().color(p.muted));
-                    ui.label(RichText::new("worship_core 2.0").small());
-                    ui.end_row();
                     ui.label(RichText::new("Data").small().color(p.muted));
                     ui.label(
                         RichText::new(
@@ -1047,7 +1339,7 @@ fn about_dialog(app: &mut NativeApp, ctx: &egui::Context) -> bool {
 
 fn shortcuts_dialog(app: &mut NativeApp, ctx: &egui::Context) -> bool {
     let mut close = false;
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     let rows = [
         ("N / ↓ / Space", "Slide Live berikutnya"),
         ("P / ↑ / Backspace", "Slide Live sebelumnya"),

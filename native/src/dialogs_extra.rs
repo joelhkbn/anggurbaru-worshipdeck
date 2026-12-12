@@ -1,6 +1,7 @@
 use crate::app::{
     AppAction, BackgroundForm, Dialog, EasyWorshipBibleImportForm, EasyWorshipImportForm,
     EasyWorshipScheduleImportForm, ItemSettingsForm, LiveBrowserTab, NativeApp, ScheduleInfoForm,
+    ToastKind,
 };
 use crate::hints::DisabledHint;
 use crate::platform;
@@ -23,7 +24,7 @@ pub fn schedule_info_dialog(
     form: &mut ScheduleInfoForm,
 ) -> bool {
     let mut close = false;
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     egui::Modal::new(egui::Id::unique("schedule-info-modal"))
         .frame(dialog_frame(&p))
         .show(ctx, |ui| {
@@ -56,7 +57,7 @@ pub fn schedule_info_dialog(
                 if ui
                     .add_enabled(
                         !form.title.trim().is_empty(),
-                        Button::new(RichText::new("Simpan").strong().color(Color32::BLACK))
+                        Button::new(RichText::new("Simpan").strong().color(p.on_accent))
                             .fill(p.accent),
                     )
                     .disabled_hint("Judul jadwal tidak boleh kosong.")
@@ -86,7 +87,7 @@ pub fn confirm_delete_schedule(
     title: &str,
 ) -> bool {
     let mut close = false;
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     egui::Modal::new(egui::Id::unique("confirm-schedule-delete"))
         .frame(dialog_frame(&p))
         .show(ctx, |ui| {
@@ -119,7 +120,7 @@ pub fn confirm_delete_item(
     title: &str,
 ) -> bool {
     let mut close = false;
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     egui::Modal::new(egui::Id::unique("confirm-item-delete"))
         .frame(dialog_frame(&p))
         .show(ctx, |ui| {
@@ -151,7 +152,7 @@ pub fn item_settings_dialog(
     form: &mut ItemSettingsForm,
 ) -> bool {
     let mut close = false;
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     let backgrounds = app.backgrounds.clone();
     let audio_assets: Vec<_> = app
         .media_assets
@@ -261,7 +262,7 @@ pub fn item_settings_dialog(
             if form.audio_id.is_none() {
                 ui.label(
                     RichText::new(
-                        "Belum ada audio latar untuk item ini. Impor/pilih audio lewat browser Media, lalu atur volume dan loop di sini.",
+                        "Belum ada audio latar untuk item ini. Impor/pilih audio lewat tab Media di Pustaka, lalu atur volume dan loop di sini.",
                     )
                     .small()
                     .color(p.faint),
@@ -288,7 +289,7 @@ pub fn item_settings_dialog(
             ui.horizontal(|ui| {
                 if ui
                     .add(
-                        Button::new(RichText::new("Simpan").strong().color(Color32::BLACK))
+                        Button::new(RichText::new("Simpan").strong().color(p.on_accent))
                             .fill(p.accent),
                     )
                     .clicked()
@@ -323,10 +324,11 @@ pub fn background_editor_dialog(
     form: &mut BackgroundForm,
 ) -> bool {
     let mut close = false;
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     let assets: Vec<_> = app
-        .media_assets
+        .background_assets
         .iter()
+        .chain(&app.media_assets)
         .filter(|asset| match form.kind.as_str() {
             "image" => asset.kind == "image",
             "video" => asset.kind == "video",
@@ -346,12 +348,6 @@ pub fn background_editor_dialog(
     .collapsible(false)
     .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
     .show(ctx, |ui| {
-        ui.label(
-            RichText::new("Warna, gradasi, gambar, atau video latar yang dipakai lintas item.")
-                .small()
-                .color(p.muted),
-        );
-        ui.add_space(6.0);
         egui::ScrollArea::vertical()
             .id_salt("background-form-scroll")
             .max_height((ui.available_height() - 56.0).max(180.0))
@@ -463,8 +459,7 @@ pub fn background_editor_dialog(
             if ui
                 .add_enabled(
                     !form.name.trim().is_empty() && asset_ok,
-                    Button::new(RichText::new("Simpan").strong().color(Color32::BLACK))
-                        .fill(p.accent),
+                    Button::new(RichText::new("Simpan").strong().color(p.on_accent)).fill(p.accent),
                 )
                 .disabled_hint(if form.name.trim().is_empty() {
                     "Nama latar tidak boleh kosong."
@@ -514,7 +509,7 @@ pub fn confirm_delete_items(
     count: usize,
 ) -> bool {
     let mut close = false;
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     egui::Modal::new(egui::Id::unique("confirm-items-delete"))
         .frame(dialog_frame(&p))
         .show(ctx, |ui| {
@@ -550,7 +545,7 @@ pub fn confirm_delete_backgrounds(
     count: usize,
 ) -> bool {
     let mut close = false;
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     egui::Modal::new(egui::Id::unique("confirm-backgrounds-delete"))
         .frame(dialog_frame(&p))
         .show(ctx, |ui| {
@@ -586,7 +581,7 @@ pub fn confirm_delete_background(
     title: &str,
 ) -> bool {
     let mut close = false;
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     egui::Modal::new(egui::Id::unique("confirm-background-delete"))
         .frame(dialog_frame(&p))
         .show(ctx, |ui| {
@@ -619,7 +614,7 @@ pub fn confirm_delete_media(
     name: &str,
 ) -> bool {
     let mut close = false;
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     egui::Modal::new(egui::Id::unique("confirm-media-delete"))
         .frame(dialog_frame(&p))
         .show(ctx, |ui| {
@@ -647,7 +642,7 @@ pub fn confirm_delete_media(
 
 pub fn alerts_window(app: &mut NativeApp, ctx: &egui::Context) -> bool {
     let mut close = false;
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     let current = app.control.as_ref().and_then(|c| c.alert.clone());
     let stage_alert = app.control.as_ref().and_then(|c| c.stage_alert.clone());
     let presets = app.alerts.clone();
@@ -789,10 +784,8 @@ pub fn alerts_window(app: &mut NativeApp, ctx: &egui::Context) -> bool {
                         if ui
                             .add_enabled(
                                 !app.alert_text.trim().is_empty(),
-                                Button::new(
-                                    RichText::new("Tampilkan").strong().color(Color32::BLACK),
-                                )
-                                .fill(p.accent),
+                                Button::new(RichText::new("Tampilkan").strong().color(p.on_accent))
+                                    .fill(p.accent),
                             )
                             .disabled_hint("Tulis teks alert dulu.")
                             .clicked()
@@ -850,7 +843,7 @@ pub fn alerts_window(app: &mut NativeApp, ctx: &egui::Context) -> bool {
 
 pub fn confirm_clear_alerts(app: &mut NativeApp, ctx: &egui::Context) -> bool {
     let mut close = false;
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     egui::Modal::new(egui::Id::unique("confirm-alerts-clear"))
         .frame(dialog_frame(&p))
         .show(ctx, |ui| {
@@ -893,7 +886,7 @@ pub fn confirm_delete_alert(
     name: &str,
 ) -> bool {
     let mut close = false;
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     egui::Modal::new(egui::Id::unique("confirm-alert-delete"))
         .frame(dialog_frame(&p))
         .show(ctx, |ui| {
@@ -925,7 +918,7 @@ pub fn confirm_delete_alert(
 
 pub fn confirm_restore_library(app: &mut NativeApp, ctx: &egui::Context, path: &str) -> bool {
     let mut close = false;
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     egui::Modal::new(egui::Id::unique("confirm-library-restore"))
         .frame(dialog_frame(&p))
         .show(ctx, |ui| {
@@ -956,6 +949,47 @@ pub fn confirm_restore_library(app: &mut NativeApp, ctx: &egui::Context, path: &
     close
 }
 
+pub fn confirm_delete_bible_version(
+    app: &mut NativeApp,
+    ctx: &egui::Context,
+    id: &str,
+    name: &str,
+) -> bool {
+    let mut close = false;
+    let p = app.theme.operator;
+    egui::Modal::new(egui::Id::unique("confirm-bible-version-delete"))
+        .frame(dialog_frame(&p))
+        .show(ctx, |ui| {
+            ui.set_min_width(420.0);
+            ui.heading("Hapus versi Alkitab?");
+            ui.label(format!(
+                "Versi \"{name}\" akan dihapus dari pustaka. Item jadwal yang sudah memakai ayat dari versi ini tetap utuh karena menyimpan salinan teks."
+            ));
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui
+                    .add(Button::new(RichText::new("Hapus").color(Color32::WHITE)).fill(p.danger))
+                    .clicked()
+                {
+                    if let Some(service) = app.service_ref() {
+                        match service.delete_bible_version(id) {
+                            Ok(()) => {
+                                app.reload_bibles();
+                                app.toast("Versi Alkitab dihapus.", ToastKind::Success);
+                            }
+                            Err(error) => app.error(error),
+                        }
+                    }
+                    close = true;
+                }
+                if ui.button("Batal").clicked() {
+                    close = true;
+                }
+            });
+        });
+    close
+}
+
 pub fn import_bible_dialog(
     app: &mut NativeApp,
     ctx: &egui::Context,
@@ -964,7 +998,7 @@ pub fn import_bible_dialog(
     error: &mut Option<String>,
 ) -> bool {
     let mut close = false;
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     egui::Modal::new(egui::Id::unique("import-bible-modal"))
         .frame(dialog_frame(&p))
         .show(ctx, |ui| {
@@ -1009,7 +1043,7 @@ pub fn import_bible_dialog(
                 if ui
                     .add_enabled(
                         *confirmed,
-                        Button::new(RichText::new("Impor").strong().color(Color32::BLACK))
+                        Button::new(RichText::new("Impor").strong().color(p.on_accent))
                             .fill(p.accent),
                     )
                     .disabled_hint("Konfirmasi lisensi/kepemilikan file dulu.")
@@ -1047,7 +1081,7 @@ pub fn easyworship_import_dialog(
     form: &mut EasyWorshipImportForm,
 ) -> bool {
     let mut close = false;
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     egui::Modal::new(egui::Id::unique("easyworship-import-modal"))
         .frame(dialog_frame(&p))
         .show(ctx, |ui| {
@@ -1194,7 +1228,7 @@ pub fn easyworship_import_dialog(
                 if ui
                     .add_enabled(
                         ready,
-                        Button::new(RichText::new(label).strong().color(Color32::BLACK))
+                        Button::new(RichText::new(label).strong().color(p.on_accent))
                             .fill(p.accent),
                     )
                     .disabled_hint(
@@ -1243,7 +1277,7 @@ pub fn easyworship_schedule_import_dialog(
     form: &mut EasyWorshipScheduleImportForm,
 ) -> bool {
     let mut close = false;
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     egui::Modal::new(egui::Id::unique("easyworship-schedule-import-modal"))
         .frame(dialog_frame(&p))
         .show(ctx, |ui| {
@@ -1377,7 +1411,7 @@ pub fn easyworship_schedule_import_dialog(
                 if ui
                     .add_enabled(
                         ready,
-                        Button::new(RichText::new(label).strong().color(Color32::BLACK))
+                        Button::new(RichText::new(label).strong().color(p.on_accent))
                             .fill(p.accent),
                     )
                     .disabled_hint(
@@ -1437,7 +1471,7 @@ pub fn easyworship_bible_import_dialog(
     form: &mut EasyWorshipBibleImportForm,
 ) -> bool {
     let mut close = false;
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     egui::Modal::new(egui::Id::unique("easyworship-bible-import-modal"))
         .frame(dialog_frame(&p))
         .show(ctx, |ui| {
@@ -1561,7 +1595,7 @@ pub fn easyworship_bible_import_dialog(
                 if ui
                     .add_enabled(
                         ready,
-                        Button::new(RichText::new("Impor").strong().color(Color32::BLACK))
+                        Button::new(RichText::new("Impor").strong().color(p.on_accent))
                             .fill(p.accent),
                     )
                     .disabled_hint(
@@ -1586,7 +1620,7 @@ pub fn easyworship_bible_import_dialog(
 
 pub fn bible_attribution_dialog(app: &mut NativeApp, ctx: &egui::Context) -> bool {
     let mut close = false;
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     egui::Modal::new(egui::Id::unique("bible-attribution-modal"))
         .frame(dialog_frame(&p))
         .show(ctx, |ui| {
@@ -1600,11 +1634,12 @@ pub fn bible_attribution_dialog(app: &mut NativeApp, ctx: &egui::Context) -> boo
                 .color(p.muted),
             );
             ui.add_space(8.0);
+            let mut delete_version: Option<(String, String)> = None;
             ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
                 if app.bible_versions.is_empty() {
                     ui.label(RichText::new("Belum ada versi Alkitab diimpor.").color(p.muted));
                 }
-                for version in &app.bible_versions {
+                for version in app.bible_versions.clone() {
                     Frame::NONE
                         .fill(p.panel_alt)
                         .stroke(Stroke::new(1.0, p.border_soft))
@@ -1639,10 +1674,27 @@ pub fn bible_attribution_dialog(app: &mut NativeApp, ctx: &egui::Context) -> boo
                                     .color(p.warning),
                                 );
                             }
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .add_enabled(
+                                        app.bible_versions.len() > 1,
+                                        Button::new(RichText::new("Hapus versi…").size(10.5)),
+                                    )
+                                    .on_hover_text("Hapus versi ini dari pustaka Alkitab")
+                                    .disabled_hint("Minimal satu versi Alkitab harus tersedia.")
+                                    .clicked()
+                                {
+                                    delete_version =
+                                        Some((version.id.clone(), version.name.clone()));
+                                }
+                            });
                         });
                     ui.add_space(6.0);
                 }
             });
+            if let Some((id, name)) = delete_version {
+                app.dialog = Dialog::ConfirmBibleVersionDelete { id, name };
+            }
             ui.add_space(8.0);
             if ui.button("Tutup").clicked() {
                 close = true;
@@ -1660,7 +1712,7 @@ pub fn bible_compare_dialog(app: &mut NativeApp, ctx: &egui::Context) -> bool {
     };
     let mut close = false;
     let mut open = true;
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     egui::Window::new("Perbandingan Alkitab")
         .open(&mut open)
         .default_size([980.0, 620.0])
@@ -1714,7 +1766,7 @@ fn draw_compare_column(
     app: &NativeApp,
     result: &worship_core::models::ScriptureResult,
 ) {
-    let p = app.theme.palette;
+    let p = app.theme.operator;
     let version = app
         .bible_versions
         .iter()

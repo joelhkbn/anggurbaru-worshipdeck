@@ -90,6 +90,22 @@ fn aspect_rect(rect: egui::Rect, aspect: &str) -> egui::Rect {
     }
 }
 
+#[test]
+fn standalone_background_has_no_stage_slide_number() {
+    assert_eq!(
+        stage_title("Latar Live Mandiri", 0, 0),
+        "Latar Live Mandiri"
+    );
+    assert_eq!(stage_title("Lagu", 1, 3), "Lagu • slide 2 / 3");
+}
+
+fn stage_title(title: &str, index: usize, count: usize) -> String {
+    if count == 0 {
+        return title.to_owned();
+    }
+    format!("{title} • slide {} / {count}", index + 1)
+}
+
 fn show_audience(app: &mut NativeApp, ctx: &egui::Context) {
     let control = app.control.clone();
     let theme = &app.theme;
@@ -154,12 +170,13 @@ fn show_audience(app: &mut NativeApp, ctx: &egui::Context) {
                     .as_ref()
                     .and_then(|c| c.alert.as_ref())
                     .is_some_and(|a| a.display_mode == "scroll");
-                ui.ctx()
-                    .request_repaint_after(if live_video.is_some() || scrolling {
+                ui.ctx().request_repaint_after(
+                    if live_video.is_some() || live_bg.is_some() || scrolling || fade < 1.0 {
                         std::time::Duration::from_millis(16)
                     } else {
                         std::time::Duration::from_millis(250)
-                    });
+                    },
+                );
                 false
             }
         },
@@ -210,7 +227,7 @@ fn show_stage(app: &mut NativeApp, ctx: &egui::Context) {
             ctx_close_requested(ui) || ui.input(|i| i.key_pressed(egui::Key::Escape)) || {
                 draw_stage(
                     ui,
-                    control.as_ref(),
+                    control.as_deref(),
                     stage.as_ref(),
                     images,
                     theme,
@@ -288,12 +305,7 @@ fn draw_stage(
         ui.painter().text(
             header.left_top() + Vec2::new(0.0, header_height * 0.30),
             Align2::LEFT_TOP,
-            format!(
-                "{} • slide {} / {}",
-                live.title,
-                live.slide_index + 1,
-                live.slide_count
-            ),
+            stage_title(&live.title, live.slide_index, live.slide_count),
             FontId::new(
                 (header_height * 0.34).clamp(15.0, 34.0),
                 FontFamily::Proportional,
@@ -310,7 +322,7 @@ fn draw_stage(
     );
     let status = match mode {
         OutputMode::Black => "BLACKOUT",
-        OutputMode::ClearText => "CLEAR TEXT",
+        OutputMode::ClearText => "TEKS BERSIH",
         OutputMode::Logo => "LOGO",
         OutputMode::Normal => "",
     };

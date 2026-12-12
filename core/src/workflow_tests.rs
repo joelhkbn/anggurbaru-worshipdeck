@@ -475,3 +475,162 @@ fn workflow_project_roundtrip_with_media_and_text() {
     assert_eq!(presented.slides.len(), 3);
     assert!(presented.audio.is_some());
 }
+
+#[test]
+fn operator_prepares_and_runs_a_service_across_two_schedules() {
+    use crate::service::WorshipService;
+
+    let dir = tempfile::tempdir().unwrap();
+    let paths = DataPaths::from_root(dir.path().join("data"), dir.path().join("config"));
+    let service = WorshipService::open(paths).unwrap();
+    let opening = service
+        .create_song(&song_input("Lagu Pembuka", "Baris pembuka"), false)
+        .unwrap();
+    let closing = service
+        .create_song(&song_input("Lagu Penutup", "Baris penutup"), false)
+        .unwrap();
+    let bible = service
+        .import_bible_json(&create_bible(&dir), true)
+        .unwrap();
+    let video = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../fixtures/media/worship-test-video.mp4")
+        .to_string_lossy()
+        .into_owned();
+    let media = service.import_media(&[video.clone()], true).unwrap();
+    assert!(media.errors.is_empty(), "{:?}", media.errors);
+    let media = &media.assets[0];
+    let background = service.import_backgrounds(&[video]).unwrap();
+    assert!(background.errors.is_empty(), "{:?}", background.errors);
+    let make_background = |name: &str, color: &str, asset_id: Option<String>| {
+        service
+            .create_background(&BackgroundInput {
+                name: name.into(),
+                kind: if asset_id.is_some() { "video" } else { "color" }.into(),
+                asset_id,
+                color: Some(color.into()),
+                gradient: None,
+                fit: "cover".into(),
+                is_global_default: false,
+            })
+            .unwrap()
+            .id
+    };
+    let video_background = make_background(
+        "Video Pembuka",
+        "#121621",
+        Some(background.assets[0].id.clone()),
+    );
+    let vj_background = make_background("Latar VJ", "#442244", None);
+    let closing_background = make_background("Latar Penutup", "#224444", None);
+    let first = service
+        .create_schedule("Ibadah Pagi", None, None, None)
+        .unwrap();
+    let second = service
+        .create_schedule("Ibadah Sore", None, None, None)
+        .unwrap();
+    service.open_schedule(&first.id, false).unwrap();
+
+    let preview = || service.control_snapshot().unwrap().preview.unwrap();
+    let audience = || service.audience_snapshot().unwrap();
+    let live = || audience().live.unwrap();
+
+    service.preview_song(&opening.id).unwrap();
+    assert_eq!(preview().title, opening.title);
+    let opening_item = service.add_song_item(&first.id, &opening.id, None).unwrap();
+    service
+        .preview_scripture(&bible.id, "Yoh 3:16-18", "one_per_slide", 1, true)
+        .unwrap();
+    assert_eq!(preview().slide_count, 3);
+    let scripture_item = service
+        .add_scripture_item(
+            &first.id,
+            &bible.id,
+            "Yoh 3:16-18",
+            "one_per_slide",
+            1,
+            true,
+            Some(&opening_item.item_id),
+        )
+        .unwrap();
+    service.preview_media(&media.id).unwrap();
+    assert_eq!(preview().media.unwrap().kind, "video");
+    assert!(audience().live.is_none());
+    assert_eq!(service.current_schedule().unwrap().unwrap().items.len(), 2);
+    let media_item = service
+        .add_media_item(
+            &first.id,
+            &media.id,
+            "contain",
+            false,
+            Some(&scripture_item.item_id),
+        )
+        .unwrap();
+
+    service.preview_item(&opening_item.item_id, 0).unwrap();
+    service
+        .set_preview_background(Some(&video_background))
+        .unwrap();
+    assert_eq!(
+        preview().background.id.as_deref(),
+        Some(video_background.as_str())
+    );
+    assert!(audience().live.is_none());
+    assert_eq!(service.go_live().unwrap(), opening_item.item_id);
+    assert_eq!(live().background.kind, "video");
+    assert_eq!(preview().item_id, scripture_item.item_id);
+    assert_eq!(service.control_snapshot().unwrap().live_slides.len(), 3);
+    service.live_jump_slide(3).unwrap();
+    assert_eq!(live().slide_index, 2);
+
+    service.set_vj_background(&vj_background).unwrap();
+    assert_eq!(
+        live().background.id.as_deref(),
+        Some(vj_background.as_str())
+    );
+    assert_eq!(live().slide_index, 2);
+    service.clear_vj_background().unwrap();
+    service.set_output_mode("clear_text").unwrap();
+    assert_eq!(audience().mode, OutputMode::ClearText);
+    assert_eq!(
+        live().background.id.as_deref(),
+        Some(video_background.as_str())
+    );
+    service.set_output_mode("normal").unwrap();
+    assert_eq!(audience().mode, OutputMode::Normal);
+    assert_eq!(live().slide_index, 2);
+
+    service.go_live_next_item().unwrap();
+    assert_eq!(live().item_id, scripture_item.item_id);
+    service.live_jump_slide(2).unwrap();
+    assert_eq!(live().slide_index, 1);
+
+    service.open_schedule(&second.id, false).unwrap();
+    assert_eq!(live().item_id, scripture_item.item_id);
+    assert_eq!(live().slide_index, 1);
+    assert!(service.control_snapshot().unwrap().preview.is_none());
+    let closing_item = service
+        .add_song_item(&second.id, &closing.id, None)
+        .unwrap();
+    service.preview_item(&closing_item.item_id, 0).unwrap();
+    service
+        .set_preview_background(Some(&closing_background))
+        .unwrap();
+    assert_eq!(live().item_id, scripture_item.item_id);
+    service.go_live_next_item().unwrap();
+    assert_eq!(live().item_id, media_item.item_id);
+    assert_eq!(live().media.unwrap().kind, "video");
+    assert_eq!(preview().item_id, closing_item.item_id);
+    assert_eq!(
+        preview().background.id.as_deref(),
+        Some(closing_background.as_str())
+    );
+
+    assert_eq!(service.go_live().unwrap(), closing_item.item_id);
+    assert_eq!(
+        live().background.id.as_deref(),
+        Some(closing_background.as_str())
+    );
+    service.stop_live().unwrap();
+    assert!(audience().live.is_none());
+    assert_eq!(service.current_schedule().unwrap().unwrap().id, second.id);
+}

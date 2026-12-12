@@ -48,11 +48,28 @@ impl Default for WindowGeometry {
     }
 }
 
+/// Colour scheme for the operator workspace, independent of slide backgrounds.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OperatorPalette {
+    #[default]
+    Anggur,
+    Samudra,
+    Hutan,
+    Senja,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AppSettings {
     pub language: String,
     pub theme: String,
+    pub operator_palette: OperatorPalette,
+    pub moving_gradient: bool,
+    /// Operator animation policy: economy, balanced, or high.
+    pub performance_mode: String,
+    /// Restore text when the operator changes the active Live slide during Clear.
+    pub clear_on_slide_change: bool,
     pub density: String,
     pub song_style: TextStyle,
     pub scripture_style: TextStyle,
@@ -88,6 +105,10 @@ impl Default for AppSettings {
         Self {
             language: "id".into(),
             theme: "dark".into(),
+            operator_palette: OperatorPalette::default(),
+            moving_gradient: true,
+            performance_mode: "balanced".into(),
+            clear_on_slide_change: false,
             density: "comfortable".into(),
             song_style: TextStyle::default(),
             scripture_style,
@@ -138,6 +159,9 @@ impl AppSettings {
         }
         if !["dark", "light"].contains(&self.theme.as_str()) {
             return Err(AppError::msg("Tema tidak dikenal."));
+        }
+        if !["economy", "balanced", "high"].contains(&self.performance_mode.as_str()) {
+            return Err(AppError::msg("Mode performa tidak dikenal."));
         }
         if !["comfortable", "compact"].contains(&self.density.as_str()) {
             return Err(AppError::msg("Densitas antarmuka tidak dikenal."));
@@ -262,6 +286,42 @@ mod tests {
         let mut conn = db::open(&dir.path().join("t.db")).unwrap();
         db::migrate(&mut conn).unwrap();
         (dir, conn)
+    }
+
+    #[test]
+    fn live_preferences_preserve_old_settings_and_round_trip_all_modes() {
+        let (dir, conn) = conn();
+        db::put_setting(&conn, SETTINGS_KEY, r#"{"theme":"light"}"#).unwrap();
+        let mut value = serde_json::to_value(load(&conn).unwrap()).unwrap();
+        assert_eq!(value["performanceMode"], "balanced");
+        assert_eq!(value["clearOnSlideChange"], false);
+        value["clearOnSlideChange"] = true.into();
+        for mode in ["economy", "high", "balanced"] {
+            value["performanceMode"] = mode.into();
+            save(&conn, &serde_json::from_value(value.clone()).unwrap()).unwrap();
+            let reopened = db::open(&dir.path().join("t.db")).unwrap();
+            let saved = serde_json::to_value(load(&reopened).unwrap()).unwrap();
+            assert_eq!(saved, value);
+        }
+        value["performanceMode"] = "unknown".into();
+        assert!(save(&conn, &serde_json::from_value(value).unwrap()).is_err());
+    }
+
+    #[test]
+    fn operator_palette_and_motion_survive_reopen_and_legacy_settings() {
+        let (_dir, conn) = conn();
+        db::put_setting(&conn, SETTINGS_KEY, r#"{"theme":"light"}"#).unwrap();
+        let settings = load(&conn).unwrap();
+        let mut value = serde_json::to_value(settings).unwrap();
+        assert_eq!(value["operatorPalette"], "anggur");
+        assert_eq!(value["movingGradient"], true);
+        value["operatorPalette"] = "samudra".into();
+        value["movingGradient"] = false.into();
+        save(&conn, &serde_json::from_value(value).unwrap()).unwrap();
+        let saved = serde_json::to_value(load(&conn).unwrap()).unwrap();
+        assert_eq!(saved["theme"], "light");
+        assert_eq!(saved["operatorPalette"], "samudra");
+        assert_eq!(saved["movingGradient"], false);
     }
 
     #[test]

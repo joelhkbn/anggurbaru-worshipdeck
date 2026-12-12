@@ -35,6 +35,7 @@ pub struct WorshipService {
     pub previous_session_crashed: bool,
     db: Mutex<Connection>,
     engine: Mutex<PresentationEngine>,
+    automatic: Mutex<backup::AutomaticBackup>,
 }
 
 fn output_config(settings: &AppSettings) -> OutputConfig {
@@ -80,6 +81,21 @@ fn copy_dir_contents(source: &Path, target: &Path) -> AppResult<()> {
     Ok(())
 }
 
+// Schedule snapshots resolve automatic backgrounds eagerly. Restore the
+// distinction here so the engine can apply Kontinuitas Latar at Go Live.
+fn prepare_for_engine(
+    paths: &DataPaths,
+    item: &ScheduleItem,
+    settings: &AppSettings,
+    global: &ResolvedBackground,
+) -> AppResult<PresentedItem> {
+    let mut presented = schedule::build_presented(paths, item, settings, global)?;
+    if item.background_is_auto {
+        presented.background = None;
+    }
+    Ok(presented)
+}
+
 impl WorshipService {
     pub fn open(paths: DataPaths) -> AppResult<Self> {
         paths.ensure_dirs()?;
@@ -112,6 +128,7 @@ impl WorshipService {
 
         let mut engine = PresentationEngine::new();
         engine.set_config(output_config(&settings));
+        engine.set_clear_on_slide_change(settings.clear_on_slide_change);
         engine.set_global_background(global_background);
 
         Ok(Self {
@@ -119,6 +136,7 @@ impl WorshipService {
             previous_session_crashed,
             db: Mutex::new(conn),
             engine: Mutex::new(engine),
+            automatic: Mutex::default(),
         })
     }
 
@@ -139,6 +157,7 @@ impl WorshipService {
     }
 
     pub fn shutdown(&self) {
+        self.automatic().cancel();
         if let Ok(conn) = self.db() {
             let _ = settings::set_session_active(&conn, false);
         }
@@ -182,6 +201,20 @@ impl WorshipService {
         Ok(settings)
     }
 
+    pub fn save_transition(
+        &self,
+        transition: settings::TransitionSettings,
+    ) -> AppResult<settings::TransitionSettings> {
+        {
+            let conn = self.db()?;
+            let mut current = settings::load(&conn)?;
+            current.transition = transition.clone();
+            settings::save(&conn, &current)?;
+        }
+        self.refresh_engine_config()?;
+        Ok(transition)
+    }
+
     pub fn data_paths(&self) -> DataPathsInfo {
         self.paths.info()
     }
@@ -194,6 +227,7 @@ impl WorshipService {
     }
 
     pub fn change_data_dir(&self, target_dir: &str, copy_existing: bool) -> AppResult<String> {
+        let _guard = self.interrupt_backup();
         if self.engine()?.live_item_id().is_some() {
             return Err(AppError::msg(
                 "Hentikan siaran Live sebelum memindahkan folder data.",
@@ -262,7 +296,34 @@ impl WorshipService {
         Ok(new_paths.root.display().to_string())
     }
 
+    fn automatic(&self) -> MutexGuard<'_, backup::AutomaticBackup> {
+        self.automatic.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Poll without waiting. A requested check runs on a separate SQLite connection.
+    /// Returns true while a worker is running or paused by Live.
+    pub fn poll_automatic_backup(&self, check: bool) -> AppResult<bool> {
+        let live = self.engine()?.live_item_id().is_some();
+        let mut worker = self.automatic();
+        worker.set_live(live);
+        if check {
+            worker.start(&self.paths)?;
+        }
+        worker.poll()
+    }
+
+    /// Cancel before changing managed files. The worker never takes service locks.
+    fn interrupt_backup(&self) -> MutexGuard<'_, backup::AutomaticBackup> {
+        let mut worker = self.automatic();
+        worker.cancel();
+        worker
+    }
+
     pub fn auto_backup_if_due(&self) -> AppResult<Option<BackupRecord>> {
+        if self.engine()?.live_item_id().is_some() {
+            return Ok(None);
+        }
+        let _guard = self.interrupt_backup();
         let mut conn = self.db()?;
         let settings = settings::load(&conn)?;
         backup::auto_backup_if_due(&mut conn, &self.paths, &settings)
@@ -282,6 +343,7 @@ impl WorshipService {
         {
             let mut engine = self.engine()?;
             engine.set_config(output_config(&settings));
+            engine.set_clear_on_slide_change(settings.clear_on_slide_change);
             engine.set_global_background(global);
         }
         Ok(settings)
@@ -301,6 +363,9 @@ impl WorshipService {
             let global = schedule::global_background_for_render(&conn, &self.paths, &settings)?;
             let build = |id: &Option<String>| -> Option<PresentedItem> {
                 let id = id.as_deref()?;
+                if is_resource_preview_id(id) {
+                    return None;
+                }
                 let item = match schedule::get_item(&conn, &self.paths, id) {
                     Ok(item) => item,
                     Err(error) => {
@@ -308,7 +373,7 @@ impl WorshipService {
                         return None;
                     }
                 };
-                match schedule::build_presented(&self.paths, &item, &settings, &global) {
+                match prepare_for_engine(&self.paths, &item, &settings, &global) {
                     Ok(presented) => Some(presented),
                     Err(error) => {
                         tracing::warn!("Cannot rebuild presented item {id}: {error}");
@@ -333,7 +398,7 @@ impl WorshipService {
         let item = schedule::get_item(&conn, &self.paths, item_id)?;
         let settings = settings::load(&conn)?;
         let global = schedule::global_background_for_render(&conn, &self.paths, &settings)?;
-        let presented = schedule::build_presented(&self.paths, &item, &settings, &global)?;
+        let presented = prepare_for_engine(&self.paths, &item, &settings, &global)?;
         Ok((item.schedule_id, presented))
     }
 
@@ -343,21 +408,27 @@ impl WorshipService {
             // operator can still see and advance it after going live.
             return Ok(());
         }
-        let next = {
+        let (live_schedule_id, next) = {
             let conn = self.db()?;
+            let live_schedule_id = schedule::get_item(&conn, &self.paths, live_id)?.schedule_id;
             let next = schedule::next_item(&conn, &self.paths, live_id)?;
             let settings = settings::load(&conn)?;
             let global = schedule::global_background_for_render(&conn, &self.paths, &settings)?;
-            match next {
+            let next = match next {
                 Some(next) => {
-                    let presented =
-                        schedule::build_presented(&self.paths, &next, &settings, &global)?;
+                    let presented = prepare_for_engine(&self.paths, &next, &settings, &global)?;
                     Some((next.id, presented))
                 }
                 None => None,
-            }
+            };
+            (live_schedule_id, next)
         };
         let mut engine = self.engine()?;
+        if engine.schedule_id() != Some(live_schedule_id.as_str())
+            || engine.live_item_id() != Some(live_id)
+        {
+            return Ok(());
+        }
         if let Some((id, presented)) = next {
             engine.set_preview(id, presented, 0);
         } else {
@@ -678,20 +749,8 @@ impl WorshipService {
         Ok(Some(schedule::get_schedule(&conn, &self.paths, &id)?))
     }
 
-    pub fn open_schedule(&self, id: &str, force: bool) -> AppResult<Schedule> {
-        let (current, has_live) = {
-            let engine = self.engine()?;
-            (
-                engine.schedule_id().map(str::to_string),
-                engine.live_item_id().is_some(),
-            )
-        };
-        let changing = current.as_deref() != Some(id);
-        if changing && has_live && !force {
-            return Err(AppError::msg(
-                "Item dari jadwal lain sedang LIVE. Hentikan siaran atau konfirmasi untuk mengganti jadwal.",
-            ));
-        }
+    /// Selects the operator's schedule while preserving the current live presentation.
+    pub fn open_schedule(&self, id: &str, _force: bool) -> AppResult<Schedule> {
         let schedule = {
             let conn = self.db()?;
             let schedule = schedule::get_schedule(&conn, &self.paths, id)?;
@@ -700,8 +759,7 @@ impl WorshipService {
         };
         {
             let mut engine = self.engine()?;
-            if changing {
-                engine.clear_live();
+            if engine.schedule_id() != Some(id) {
                 engine.clear_preview();
             }
             engine.set_schedule(Some(id.to_string()));
@@ -720,30 +778,39 @@ impl WorshipService {
     }
 
     pub fn delete_schedule(&self, id: &str, force: bool) -> AppResult<()> {
-        let (current, has_live) = {
+        let (current, live_id) = {
             let engine = self.engine()?;
             (
                 engine.schedule_id().map(str::to_string),
-                engine.live_item_id().is_some(),
+                engine.live_item_id().map(str::to_string),
             )
         };
-        if current.as_deref() == Some(id) && has_live && !force {
-            return Err(AppError::msg(
-                "Jadwal ini sedang LIVE. Hentikan siaran atau konfirmasi penghapusan.",
-            ));
-        }
-        {
+        let deleting_live = {
             let conn = self.db()?;
+            let deleting_live = match live_id.as_deref().filter(|id| !is_resource_preview_id(id)) {
+                Some(live_id) => schedule::get_item(&conn, &self.paths, live_id)?.schedule_id == id,
+                None => false,
+            };
+            if deleting_live && !force {
+                return Err(AppError::msg(
+                    "Jadwal ini sedang LIVE. Hentikan siaran atau konfirmasi penghapusan.",
+                ));
+            }
             schedule::delete(&conn, id)?;
             if settings::active_schedule_id(&conn)?.as_deref() == Some(id) {
                 settings::set_active_schedule_id(&conn, None)?;
             }
-        }
-        if current.as_deref() == Some(id) {
+            deleting_live
+        };
+        if deleting_live || current.as_deref() == Some(id) {
             let mut engine = self.engine()?;
-            engine.clear_live();
-            engine.clear_preview();
-            engine.set_schedule(None);
+            if deleting_live {
+                engine.clear_live();
+            }
+            if current.as_deref() == Some(id) {
+                engine.clear_preview();
+                engine.set_schedule(None);
+            }
         }
         Ok(())
     }
@@ -917,6 +984,7 @@ impl WorshipService {
         target: &str,
         new_path: &str,
     ) -> AppResult<ScheduleItem> {
+        let _guard = self.interrupt_backup();
         let item = {
             let mut conn = self.db()?;
             schedule::relink_item_asset(&mut conn, &self.paths, item_id, target, new_path)?
@@ -968,6 +1036,7 @@ impl WorshipService {
         folder: &str,
     ) -> AppResult<BulkRelinkReport> {
         let candidates = Self::scan_relink_folder(folder)?;
+        let _guard = self.interrupt_backup();
         let report = {
             let mut conn = self.db()?;
             schedule::bulk_relink(&mut conn, &self.paths, schedule_id, &candidates)?
@@ -984,15 +1053,6 @@ impl WorshipService {
         let (item_schedule, presented) = self.build_presented_by_id(item_id)?;
         {
             let mut engine = self.engine()?;
-            if engine
-                .live_item_id()
-                .is_some_and(|id| !is_resource_preview_id(id))
-                && engine.schedule_id() != Some(item_schedule.as_str())
-            {
-                return Err(AppError::msg(
-                    "Jadwal lain sedang LIVE. Hentikan siaran sebelum memilih Preview dari jadwal ini.",
-                ));
-            }
             engine.set_schedule(Some(item_schedule));
             engine.set_preview(item_id.to_string(), presented, slide_index);
         }
@@ -1100,7 +1160,7 @@ impl WorshipService {
                 load_warning: None,
                 created_at: String::new(),
             };
-            schedule::build_presented(&self.paths, &item, &settings, &global)?
+            prepare_for_engine(&self.paths, &item, &settings, &global)?
         };
         self.engine()?.set_preview(item_id, presented, 0);
         Ok(())
@@ -1108,6 +1168,7 @@ impl WorshipService {
 
     pub fn go_live(&self) -> AppResult<String> {
         let live_id = self.engine()?.go_live().map_err(AppError::msg)?;
+        self.automatic().set_live(true);
         self.install_auto_preview(&live_id)?;
         Ok(live_id)
     }
@@ -1119,6 +1180,7 @@ impl WorshipService {
             engine.set_schedule(Some(schedule_id));
             engine.go_live_item(item_id.to_string(), presented, 0);
         }
+        self.automatic().set_live(true);
         self.install_auto_preview(item_id)?;
         Ok(())
     }
@@ -1203,28 +1265,50 @@ impl WorshipService {
 
     pub fn stop_live(&self) -> AppResult<()> {
         self.engine()?.clear_live();
+        self.automatic().set_live(false);
         Ok(())
     }
 
-    pub fn set_vj_background(&self, background_id: &str) -> AppResult<()> {
-        let background = {
-            let conn = self.db()?;
-            let background = backgrounds::get(&conn, &self.paths, background_id)?;
-            if background.missing {
-                return Err(AppError::msg(
-                    "Berkas latar VJ tidak ditemukan. Relink media latar terlebih dahulu.",
-                ));
-            }
-            let resolved = backgrounds::resolved_from_background(&background);
-            backgrounds::to_render(&self.paths, &resolved)
-        };
+    fn resolve_operator_background(
+        &self,
+        background_id: &str,
+    ) -> AppResult<crate::models::ResolvedBackground> {
+        let conn = self.db()?;
+        let background = backgrounds::get(&conn, &self.paths, background_id)?;
+        if background.missing {
+            return Err(AppError::msg(
+                "Berkas latar tidak ditemukan. Relink media latar terlebih dahulu.",
+            ));
+        }
+        let resolved = backgrounds::resolved_from_background(&background);
+        Ok(backgrounds::to_render(&self.paths, &resolved))
+    }
+
+    pub fn set_preview_background(&self, background_id: Option<&str>) -> AppResult<()> {
+        let background = background_id
+            .map(|id| self.resolve_operator_background(id))
+            .transpose()?;
         self.engine()?
-            .set_vj_background(background)
+            .set_preview_background(background)
             .map_err(AppError::msg)
     }
 
+    /// Shows the chosen Latar over the current Live item, or starts Latar Live
+    /// Mandiri with an empty slide list. The Jadwal and Preview stay independent.
+    pub fn set_vj_background(&self, background_id: &str) -> AppResult<()> {
+        let background = self.resolve_operator_background(background_id)?;
+        self.engine()?
+            .set_vj_background(background)
+            .map_err(AppError::msg)?;
+        self.automatic().set_live(true);
+        Ok(())
+    }
+
+    /// Restores the prepared Latar or stops Latar Live Mandiri.
     pub fn clear_vj_background(&self) -> AppResult<()> {
         self.engine()?.clear_vj_background();
+        let live = self.engine()?.live_item_id().is_some();
+        self.automatic().set_live(live);
         Ok(())
     }
 
@@ -1460,12 +1544,31 @@ impl WorshipService {
         media::get_asset(&conn, &self.paths, id)
     }
 
+    pub fn list_background_assets(&self) -> AppResult<Vec<MediaAsset>> {
+        let conn = self.db()?;
+        media::list_catalog_assets(&conn, &self.paths, &MediaFilter::default(), true)
+    }
+
     pub fn import_media(
         &self,
         paths: &[String],
         copy_to_library: bool,
     ) -> AppResult<MediaImportReport> {
+        self.import_assets(paths, copy_to_library, false)
+    }
+
+    pub fn import_backgrounds(&self, paths: &[String]) -> AppResult<MediaImportReport> {
+        self.import_assets(paths, true, true)
+    }
+
+    fn import_assets(
+        &self,
+        paths: &[String],
+        copy_to_library: bool,
+        as_background: bool,
+    ) -> AppResult<MediaImportReport> {
         let files = media::expand_inputs(paths)?;
+        let _guard = self.interrupt_backup();
         let mut report = MediaImportReport {
             assets: Vec::new(),
             warnings: Vec::new(),
@@ -1473,6 +1576,18 @@ impl WorshipService {
         };
         let mut prepared = Vec::new();
         for file in files {
+            if as_background
+                && !matches!(
+                    media::kind_for_extension(Path::new(&file)),
+                    Some("image" | "video")
+                )
+            {
+                report.errors.push(MediaImportError {
+                    path: file,
+                    message: "Latar memerlukan gambar atau video.".into(),
+                });
+                continue;
+            }
             match media::prepare_asset(&self.paths, &file, copy_to_library) {
                 Ok(asset) => prepared.push((file, asset)),
                 Err(message) => report.errors.push(MediaImportError {
@@ -1482,10 +1597,28 @@ impl WorshipService {
             }
         }
         if !prepared.is_empty() {
-            let conn = self.db()?;
+            let mut conn = self.db()?;
             for (path, asset) in prepared {
                 let warnings = asset.warnings.clone();
-                match media::insert_prepared(&conn, &self.paths, asset) {
+                let result = (|| {
+                    let tx = conn.transaction()?;
+                    let (stored, warning) = media::insert_prepared(&tx, &self.paths, asset)?;
+                    tx.execute(
+                        "UPDATE media_assets SET background_only = ?2 WHERE id = ?1",
+                        rusqlite::params![stored.id, as_background],
+                    )?;
+                    if as_background {
+                        tx.execute(
+                            "INSERT INTO backgrounds(id, name, kind, asset_id, fit, created_at)
+                             SELECT ?1, name, kind, id, 'cover', ?3 FROM media_assets WHERE id = ?2
+                               AND NOT EXISTS (SELECT 1 FROM backgrounds WHERE asset_id = ?2 AND kind = media_assets.kind)",
+                            rusqlite::params![crate::error::new_id(), stored.id, crate::error::now_iso()],
+                        )?;
+                    }
+                    tx.commit()?;
+                    Ok::<_, AppError>((stored, warning))
+                })();
+                match result {
                     Ok((stored, warning)) => {
                         report.assets.push(stored);
                         report.warnings.extend(warnings);
@@ -1504,6 +1637,7 @@ impl WorshipService {
     }
 
     pub fn delete_media(&self, id: &str) -> AppResult<()> {
+        let _guard = self.interrupt_backup();
         let conn = self.db()?;
         media::delete_asset(&conn, &self.paths, id)
     }
@@ -1597,6 +1731,7 @@ impl WorshipService {
     }
 
     pub fn import_project(&self, source_path: &str) -> AppResult<ProjectImportReport> {
+        let _guard = self.interrupt_backup();
         if self.engine()?.live_item_id().is_some() {
             return Err(AppError::msg(
                 "Hentikan siaran Live sebelum mengimpor proyek jadwal.",
@@ -1622,6 +1757,7 @@ impl WorshipService {
     }
 
     pub fn create_backup_now(&self) -> AppResult<BackupRecord> {
+        let _guard = self.interrupt_backup();
         let mut conn = self.db()?;
         let settings = settings::load(&conn)?;
         backup::create_library_backup(&mut conn, &self.paths, &settings, "manual")
@@ -1633,6 +1769,7 @@ impl WorshipService {
     }
 
     pub fn restore_backup_file(&self, source_path: &str) -> AppResult<LibraryImportReport> {
+        let _guard = self.interrupt_backup();
         if self.engine()?.live_item_id().is_some() {
             return Err(AppError::msg(
                 "Hentikan siaran Live sebelum memulihkan pustaka dari backup.",
@@ -1653,6 +1790,7 @@ impl WorshipService {
     }
 
     pub fn export_library(&self, target_path: &str) -> AppResult<LibraryExportReport> {
+        let _guard = self.interrupt_backup();
         let mut conn = self.db()?;
         backup::export_library(&mut conn, &self.paths, target_path)
     }
@@ -1667,6 +1805,224 @@ mod easyworship_import_tests {
     use super::*;
     use crate::models::{SongFilter, SongInput, SongSlideInput, TextStyleOverride};
     use tempfile::TempDir;
+
+    #[test]
+    fn automatic_backup_waits_for_stop_live_and_preserves_preview() {
+        let dir = TempDir::new().unwrap();
+        let service = WorshipService::open(DataPaths::from_root(
+            dir.path().join("data"),
+            dir.path().join("config"),
+        ))
+        .unwrap();
+        let song = service.create_song(&input("Pembuka"), false).unwrap();
+        service.preview_song(&song.id).unwrap();
+        service.go_live().unwrap();
+        assert!(service.poll_automatic_backup(true).unwrap());
+        service.preview_song(&song.id).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(service.poll_automatic_backup(false).unwrap());
+        assert!(service.list_backups().unwrap().is_empty());
+        service.stop_live().unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while service.poll_automatic_backup(false).unwrap() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(service.list_backups().unwrap().len(), 1);
+        assert!(service.control_snapshot().unwrap().preview.is_some());
+    }
+
+    #[test]
+    fn standalone_vj_and_automatic_songs_respect_background_priority() {
+        let dir = TempDir::new().unwrap();
+        let service = WorshipService::open(DataPaths::from_root(
+            dir.path().join("data"),
+            dir.path().join("config"),
+        ))
+        .unwrap();
+        let color = |value: &str| {
+            service
+                .create_background(&BackgroundInput {
+                    name: value.into(),
+                    kind: "color".into(),
+                    color: Some(value.into()),
+                    asset_id: None,
+                    gradient: None,
+                    fit: "cover".into(),
+                    is_global_default: false,
+                })
+                .unwrap()
+                .id
+        };
+        let a = color("#990033");
+        let b = color("#2244aa");
+        let c = color("#118855");
+        let song = service.create_song(&input("Pembuka"), false).unwrap();
+        let schedule = service.create_schedule("Ibadah", None, None, None).unwrap();
+        service.open_schedule(&schedule.id, false).unwrap();
+        let one = service
+            .add_song_item(&schedule.id, &song.id, None)
+            .unwrap()
+            .item_id;
+        let two = service
+            .add_song_item(&schedule.id, &song.id, Some(&one))
+            .unwrap()
+            .item_id;
+        service.set_item_background(&two, Some(&b)).unwrap();
+        service.preview_item(&one, 0).unwrap();
+        let preview = service.control_snapshot().unwrap().preview.unwrap();
+        service.set_vj_background(&a).unwrap();
+        let control = service.control_snapshot().unwrap();
+        assert!(control.vj_active && control.live_slides.is_empty());
+        let live = control.live.unwrap();
+        assert_eq!(live.item_type, "background");
+        assert_eq!(live.slide_count, 0);
+        assert!(live.slide.is_none() && live.media.is_none());
+        assert_eq!(control.preview.unwrap().item_id, one);
+        service.set_vj_background(&b).unwrap();
+        let live_id = || {
+            service
+                .audience_snapshot()
+                .unwrap()
+                .live
+                .unwrap()
+                .background
+                .id
+                .unwrap()
+        };
+        assert_eq!(live_id(), b);
+        assert_eq!(
+            service
+                .control_snapshot()
+                .unwrap()
+                .preview
+                .unwrap()
+                .background
+                .color,
+            preview.background.color
+        );
+        service.clear_vj_background().unwrap();
+        assert!(service.audience_snapshot().unwrap().live.is_none());
+        service.set_vj_background(&a).unwrap();
+        service.go_live().unwrap();
+        assert_eq!(live_id(), a);
+        service.go_live().unwrap();
+        assert_eq!(live_id(), b);
+        service.preview_item(&two, 0).unwrap();
+        service.set_preview_background(Some(&c)).unwrap();
+        service.go_live().unwrap();
+        assert_eq!(live_id(), c);
+        service.preview_song(&song.id).unwrap();
+        service.go_live().unwrap();
+        assert_eq!(live_id(), c);
+        service.stop_live().unwrap();
+        service.set_vj_background(&a).unwrap();
+        service.stop_live().unwrap();
+        assert!(service.audience_snapshot().unwrap().live.is_none());
+    }
+
+    #[test]
+    fn clear_cancellation_requires_opt_in_and_a_real_slide_change() {
+        let dir = TempDir::new().unwrap();
+        let service = WorshipService::open(DataPaths::from_root(
+            dir.path().join("data"),
+            dir.path().join("config"),
+        ))
+        .unwrap();
+        let mut song = input("Lagu");
+        song.slides.push(SongSlideInput {
+            tag_type: "chorus".into(),
+            tag_label: "Chorus".into(),
+            content: "Bagian kedua".into(),
+            style: TextStyleOverride::default(),
+        });
+        let song = service.create_song(&song, false).unwrap();
+        service.preview_song(&song.id).unwrap();
+        service.go_live().unwrap();
+        let mode = || service.audience_snapshot().unwrap().mode;
+        service.set_output_mode("clear_text").unwrap();
+        service.live_next_slide().unwrap();
+        assert_eq!(mode(), OutputMode::ClearText);
+        let mut value = serde_json::to_value(service.settings().unwrap()).unwrap();
+        value["clearOnSlideChange"] = true.into();
+        service
+            .save_settings(serde_json::from_value(value).unwrap())
+            .unwrap();
+        service.live_next_slide().unwrap();
+        assert_eq!(mode(), OutputMode::ClearText);
+        service.live_first_slide().unwrap();
+        assert_eq!(mode(), OutputMode::Normal);
+        service.set_output_mode("clear_text").unwrap();
+        service.live_jump_section("chorus").unwrap();
+        assert_eq!(mode(), OutputMode::Normal);
+        service.set_output_mode("black").unwrap();
+        service.live_jump_slide(1).unwrap();
+        assert_eq!(mode(), OutputMode::Black);
+    }
+
+    #[test]
+    fn another_schedule_can_be_prepared_while_the_current_schedule_is_live() {
+        let dir = TempDir::new().unwrap();
+        let service = WorshipService::open(DataPaths::from_root(
+            dir.path().join("data"),
+            dir.path().join("config"),
+        ))
+        .unwrap();
+        let a = service.create_schedule("A", None, None, None).unwrap();
+        let b = service.create_schedule("B", None, None, None).unwrap();
+        let a1 = service.add_blank_item(&a.id, "A1", None).unwrap().item_id;
+        let a2 = service
+            .add_blank_item(&a.id, "A2", Some(&a1))
+            .unwrap()
+            .item_id;
+        let b1 = service.add_blank_item(&b.id, "B1", None).unwrap().item_id;
+        let b2 = service
+            .add_blank_item(&b.id, "B2", Some(&b1))
+            .unwrap()
+            .item_id;
+
+        service.open_schedule(&a.id, false).unwrap();
+        service.go_live_item(&a1).unwrap();
+        let audience_before = service.audience_snapshot().unwrap();
+        service.open_schedule(&b.id, false).unwrap();
+        assert_eq!(service.current_schedule().unwrap().unwrap().id, b.id);
+        assert!(service.control_snapshot().unwrap().preview.is_none());
+        service.preview_item(&b1, 0).unwrap();
+        let audience_after = service.audience_snapshot().unwrap();
+        assert_eq!(
+            audience_after.live.unwrap().item_id,
+            audience_before.live.unwrap().item_id
+        );
+        assert_eq!(audience_after.mode, audience_before.mode);
+        assert_eq!(
+            service.control_snapshot().unwrap().preview.unwrap().item_id,
+            b1
+        );
+
+        service.go_live_next_item().unwrap();
+        assert_eq!(
+            service.audience_snapshot().unwrap().live.unwrap().item_id,
+            a2
+        );
+        assert_eq!(
+            service.control_snapshot().unwrap().preview.unwrap().item_id,
+            b1
+        );
+        service.go_live_previous_item().unwrap();
+        assert_eq!(
+            service.audience_snapshot().unwrap().live.unwrap().item_id,
+            a1
+        );
+        assert_eq!(
+            service.control_snapshot().unwrap().preview.unwrap().item_id,
+            b1
+        );
+
+        service.go_live().unwrap();
+        let control = service.control_snapshot().unwrap();
+        assert_eq!(control.live.unwrap().item_id, b1);
+        assert_eq!(control.preview.unwrap().item_id, b2);
+    }
 
     fn input(title: &str) -> SongInput {
         SongInput {
@@ -1776,6 +2132,55 @@ mod easyworship_import_tests {
             .import_easyworship_schedule(source, true, false)
             .is_err());
         service.shutdown();
+    }
+
+    #[test]
+    fn visual_media_can_move_to_backgrounds_without_changing_asset_identity() {
+        let dir = TempDir::new().unwrap();
+        let paths = DataPaths::from_root(dir.path().join("data"), dir.path().join("config"));
+        let service = WorshipService::open(paths).unwrap();
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/media/worship-test-video.mp4");
+        let asset = service
+            .import_media(&[fixture.display().to_string()], true)
+            .unwrap()
+            .assets
+            .remove(0);
+        assert_eq!(
+            service.list_media(&MediaFilter::default()).unwrap().len(),
+            1
+        );
+        {
+            let conn = service.db().unwrap();
+            conn.execute_batch("ALTER TABLE media_assets DROP COLUMN background_only; DELETE FROM schema_migrations WHERE version = 2;").unwrap();
+        }
+        service.shutdown();
+        let service = WorshipService::open(service.paths.clone()).unwrap();
+        assert!(service
+            .list_media(&MediaFilter::default())
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            service.list_backgrounds().unwrap()[0].asset_id.as_deref(),
+            Some(asset.id.as_str())
+        );
+        assert_eq!(service.get_media_asset(&asset.id).unwrap().path, asset.path);
+        assert_eq!(service.list_background_assets().unwrap()[0].id, asset.id);
+        let image =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/media/worship-test-image.jpg");
+        let imported = service
+            .import_backgrounds(&[image.display().to_string()])
+            .unwrap();
+        assert_eq!(imported.assets.len(), 1);
+        assert_eq!(service.list_backgrounds().unwrap().len(), 2);
+        service
+            .import_backgrounds(&[image.display().to_string()])
+            .unwrap();
+        assert_eq!(service.list_backgrounds().unwrap().len(), 2);
+        assert!(service
+            .list_media(&MediaFilter::default())
+            .unwrap()
+            .is_empty());
     }
 
     #[test]

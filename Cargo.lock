@@ -3800,8 +3800,9 @@ dependencies = [
 
 [[package]]
 name = "worship-deck-native"
-version = "2.0.0"
+version = "1.0.0"
 dependencies = [
+ "bytemuck",
  "chrono",
  "cpal",
  "eframe",
@@ -3814,7 +3815,7 @@ dependencies = [
 
 [[package]]
 name = "worship_core"
-version = "2.0.0"
+version = "1.0.0"
 dependencies = [
  "base64",
  "chrono",

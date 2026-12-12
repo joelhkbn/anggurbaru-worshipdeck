@@ -2,7 +2,17 @@ use crate::error::{AppError, AppResult};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 
-const MIGRATIONS: &[(i64, &str)] = &[(1, MIGRATION_1)];
+const MIGRATIONS: &[(i64, &str)] = &[(1, MIGRATION_1), (2, MIGRATION_2)];
+
+const MIGRATION_2: &str = r#"
+ALTER TABLE media_assets ADD COLUMN background_only INTEGER NOT NULL DEFAULT 0;
+UPDATE media_assets SET background_only = 1 WHERE kind IN ('image', 'video');
+INSERT INTO backgrounds(id, name, kind, asset_id, fit, created_at)
+SELECT lower(hex(randomblob(16))), name, kind, id, 'cover', created_at
+FROM media_assets AS asset
+WHERE background_only = 1
+  AND NOT EXISTS (SELECT 1 FROM backgrounds WHERE asset_id = asset.id AND kind = asset.kind);
+"#;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE app_settings (
@@ -282,7 +292,7 @@ mod tests {
         let (_dir, mut conn) = temp_db();
         migrate(&mut conn).unwrap();
         let version = schema_version(&conn).unwrap();
-        assert_eq!(version, 1);
+        assert_eq!(version, 2);
         assert_eq!(
             conn.query_row("PRAGMA foreign_keys", [], |r| r.get::<_, i64>(0))
                 .unwrap(),

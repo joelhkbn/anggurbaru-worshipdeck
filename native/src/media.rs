@@ -16,7 +16,8 @@ use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITH
 pub struct MediaFrame {
     pub width: usize,
     pub height: usize,
-    pub rgba: Vec<u8>,
+    // One aligned, opaque RGBA pixel per word. The UI takes ownership on upload.
+    pub pixels: Vec<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -74,6 +75,7 @@ fn rewind_reader(reader: &IMFSourceReader) -> windows::core::Result<()> {
 struct SharedFrame {
     slot: Mutex<Option<Arc<MediaFrame>>>,
     seq: AtomicU64,
+    repaint: Option<eframe::egui::Context>,
 }
 
 struct SharedAudio {
@@ -108,11 +110,27 @@ impl MediaPlayer {
         volume: f32,
         loop_playback: bool,
     ) -> Self {
+        Self::start_with_repaint(path, autoplay, muted, volume, loop_playback, None)
+    }
+
+    pub fn start_background(path: &str, ctx: eframe::egui::Context) -> Self {
+        Self::start_with_repaint(path, true, true, 0.0, true, Some(ctx))
+    }
+
+    pub(crate) fn start_with_repaint(
+        path: &str,
+        autoplay: bool,
+        muted: bool,
+        volume: f32,
+        loop_playback: bool,
+        repaint: Option<eframe::egui::Context>,
+    ) -> Self {
         let (tx, command_rx) = mpsc::channel();
         let (event_tx, rx) = mpsc::channel();
         let shared_frame = Arc::new(SharedFrame {
             slot: Mutex::new(None),
             seq: AtomicU64::new(0),
+            repaint,
         });
         let path = path.to_string();
         let frame_for_thread = shared_frame.clone();
@@ -229,16 +247,12 @@ impl MediaPlayer {
     }
 
     pub fn take_frame(&mut self) -> Option<Arc<MediaFrame>> {
+        let mut slot = self.shared_frame.slot.lock().ok()?;
         let seq = self.shared_frame.seq.load(Ordering::Acquire);
         if seq == 0 || seq == self.last_frame_seq {
             return None;
         }
-        let frame = self
-            .shared_frame
-            .slot
-            .lock()
-            .ok()
-            .and_then(|slot| slot.clone());
+        let frame = slot.take();
         if frame.is_some() {
             self.last_frame_seq = seq;
         }
@@ -246,7 +260,7 @@ impl MediaPlayer {
     }
 
     pub fn frame_seq(&self) -> u64 {
-        self.shared_frame.seq.load(Ordering::Acquire)
+        self.last_frame_seq
     }
 }
 
@@ -525,7 +539,14 @@ fn run_decoder(
         if !Path::new(path).is_file() {
             return Err(format!("Berkas media tidak ditemukan: {path}"));
         }
-        let mut decoder = Decoder::open(path, autoplay, muted, volume, looping)?;
+        let mut decoder = Decoder::open(
+            path,
+            autoplay,
+            muted,
+            volume,
+            looping,
+            shared_frame.repaint.is_some(),
+        )?;
         let _ = event_tx.send(MediaEvent::Loaded {
             duration_ms: decoder.duration_ms,
             has_video: decoder.video_stream.is_some(),
@@ -548,6 +569,7 @@ impl Decoder {
         muted: bool,
         volume: f32,
         looping: bool,
+        video_only: bool,
     ) -> Result<Self, String> {
         unsafe {
             let mut attributes: Option<IMFAttributes> = None;
@@ -570,10 +592,10 @@ impl Decoder {
                 };
                 if major == MFMediaType_Video && video_stream.is_none() {
                     video_stream = Some(index);
-                } else if major == MFMediaType_Audio && audio_stream.is_none() {
+                } else if !video_only && major == MFMediaType_Audio && audio_stream.is_none() {
                     audio_stream = Some(index);
                 }
-                if video_stream.is_some() && audio_stream.is_some() {
+                if video_stream.is_some() && (video_only || audio_stream.is_some()) {
                     break;
                 }
             }
@@ -977,7 +999,7 @@ impl Decoder {
             return Err("Ukuran frame video tidak sesuai.".into());
         }
         let src = unsafe { std::slice::from_raw_parts(data, length as usize) };
-        let mut rgba = vec![0u8; self.video_width * self.video_height * 4];
+        let mut pixels = Vec::with_capacity(self.video_width * self.video_height);
         for y in 0..self.video_height {
             let source_row = if self.video_flip {
                 self.video_height - 1 - y
@@ -985,77 +1007,60 @@ impl Decoder {
                 y
             };
             let source = &src[source_row * stride..source_row * stride + self.video_width * 4];
-            let target = &mut rgba[y * self.video_width * 4..(y + 1) * self.video_width * 4];
-            for x in 0..self.video_width {
-                let s = x * 4;
-                let d = x * 4;
-                target[d] = source[s + 2];
-                target[d + 1] = source[s + 1];
-                target[d + 2] = source[s];
-                target[d + 3] = 255;
-            }
+            pixels.extend(
+                source
+                    .chunks_exact(4)
+                    .map(|bgr| u32::from_ne_bytes([bgr[2], bgr[1], bgr[0], 255])),
+            );
         }
         unsafe {
             let _ = buffer.Unlock();
         }
         let rotation = self.video_rotation % 360;
-        let (frame_width, frame_height, rgba) = match rotation {
+        let (frame_width, frame_height, pixels) = match rotation {
             90 => {
-                let mut rotated = vec![0u8; rgba.len()];
+                let mut rotated = vec![0; pixels.len()];
                 let out_w = self.video_height;
                 let out_h = self.video_width;
                 for y in 0..self.video_height {
                     for x in 0..self.video_width {
                         let nx = self.video_height - 1 - y;
                         let ny = x;
-                        let src_index = (y * self.video_width + x) * 4;
-                        let dst_index = (ny * out_w + nx) * 4;
-                        rotated[dst_index..dst_index + 4]
-                            .copy_from_slice(&rgba[src_index..src_index + 4]);
+                        rotated[ny * out_w + nx] = pixels[y * self.video_width + x];
                     }
                 }
                 (out_w, out_h, rotated)
             }
             180 => {
-                let mut rotated = vec![0u8; rgba.len()];
-                for y in 0..self.video_height {
-                    for x in 0..self.video_width {
-                        let nx = self.video_width - 1 - x;
-                        let ny = self.video_height - 1 - y;
-                        let src_index = (y * self.video_width + x) * 4;
-                        let dst_index = (ny * self.video_width + nx) * 4;
-                        rotated[dst_index..dst_index + 4]
-                            .copy_from_slice(&rgba[src_index..src_index + 4]);
-                    }
-                }
-                (self.video_width, self.video_height, rotated)
+                pixels.reverse();
+                (self.video_width, self.video_height, pixels)
             }
             270 => {
-                let mut rotated = vec![0u8; rgba.len()];
+                let mut rotated = vec![0; pixels.len()];
                 let out_w = self.video_height;
                 let out_h = self.video_width;
                 for y in 0..self.video_height {
                     for x in 0..self.video_width {
                         let nx = y;
                         let ny = self.video_width - 1 - x;
-                        let src_index = (y * self.video_width + x) * 4;
-                        let dst_index = (ny * out_w + nx) * 4;
-                        rotated[dst_index..dst_index + 4]
-                            .copy_from_slice(&rgba[src_index..src_index + 4]);
+                        rotated[ny * out_w + nx] = pixels[y * self.video_width + x];
                     }
                 }
                 (out_w, out_h, rotated)
             }
-            _ => (self.video_width, self.video_height, rgba),
+            _ => (self.video_width, self.video_height, pixels),
         };
         let frame = MediaFrame {
             width: frame_width,
             height: frame_height,
-            rgba,
+            pixels,
         };
         if let Ok(mut slot) = shared_frame.slot.lock() {
             *slot = Some(Arc::new(frame));
             shared_frame.seq.fetch_add(1, Ordering::Release);
+        }
+        if let Some(ctx) = &shared_frame.repaint {
+            ctx.request_repaint_of(eframe::egui::ViewportId::ROOT);
         }
         Ok(())
     }
@@ -1141,11 +1146,51 @@ pub fn probe(path: &str, max_seconds: f32) -> Result<(usize, usize, Option<i64>)
     Ok((frames, audio_seen, duration))
 }
 
+pub fn write_video_thumbnail(source: &str, target: &std::path::Path) -> Result<(), String> {
+    let mut player = MediaPlayer::start(source, true, true, 0.0, false);
+    let deadline = Instant::now() + Duration::from_secs(4);
+    let mut first = None;
+    while Instant::now() < deadline {
+        player.poll();
+        if let Some(frame) = player.take_frame() {
+            first = Some(frame);
+            if player.position_ms >= 175 {
+                break;
+            }
+        }
+        if matches!(
+            player.status,
+            PlayerStatus::Ended | PlayerStatus::Error(_) | PlayerStatus::Stopped
+        ) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    player.close();
+    let frame = first.ok_or("Tidak ada frame video.")?;
+    let rgba = image::RgbaImage::from_vec(
+        frame.width as u32,
+        frame.height as u32,
+        bytemuck::cast_slice(&frame.pixels).to_vec(),
+    )
+    .ok_or("Ukuran frame video tidak valid.")?;
+    let temporary = target.with_extension("tmp");
+    image::DynamicImage::ImageRgba8(rgba)
+        .thumbnail(320, 180)
+        .save_with_format(&temporary, image::ImageFormat::Png)
+        .map_err(|e| e.to_string())?;
+    std::fs::rename(temporary, target).map_err(|e| e.to_string())
+}
+
 pub fn save_frame_png(frame: &MediaFrame, path: &str) -> Result<(), String> {
-    image::RgbaImage::from_raw(frame.width as u32, frame.height as u32, frame.rgba.clone())
-        .ok_or_else(|| "Frame tidak valid".to_string())?
-        .save(path)
-        .map_err(|e| e.to_string())
+    image::RgbaImage::from_raw(
+        frame.width as u32,
+        frame.height as u32,
+        bytemuck::cast_slice(&frame.pixels).to_vec(),
+    )
+    .ok_or_else(|| "Frame tidak valid".to_string())?
+    .save(path)
+    .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -1161,6 +1206,35 @@ mod tests {
             .to_str()
             .unwrap()
             .to_string()
+    }
+
+    #[test]
+    #[ignore = "requires Windows Media Foundation and a real fixture"]
+    fn writes_a_small_thumbnail_from_video() {
+        let target = std::env::temp_dir().join(format!(
+            "abw-thumbnail-{}.png",
+            worship_core::error::new_id()
+        ));
+        write_video_thumbnail(&fixture("worship-test-video.mp4"), &target).unwrap();
+        let thumbnail = image::open(&target).unwrap();
+        assert!(thumbnail.width() > 0 && thumbnail.width() <= 320);
+        assert!(thumbnail.height() > 0 && thumbnail.height() <= 180);
+        std::fs::remove_file(target).unwrap();
+    }
+
+    #[test]
+    fn consuming_a_frame_releases_the_decoder_slot() {
+        let mut player = MediaPlayer::start("", false, true, 0.0, false);
+        let frame = MediaFrame {
+            width: 1,
+            height: 1,
+            pixels: vec![u32::from_ne_bytes([31, 62, 93, 255])],
+        };
+        *player.shared_frame.slot.lock().unwrap() = Some(Arc::new(frame));
+        player.shared_frame.seq.store(1, Ordering::Release);
+        let frame = player.take_frame().unwrap();
+        assert_eq!(Arc::strong_count(&frame), 1);
+        assert!(player.take_frame().is_none());
     }
 
     #[test]

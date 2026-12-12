@@ -752,6 +752,15 @@ pub fn list_assets(
     data: &DataPaths,
     filter: &MediaFilter,
 ) -> AppResult<Vec<MediaAsset>> {
+    list_catalog_assets(conn, data, filter, false)
+}
+
+pub(crate) fn list_catalog_assets(
+    conn: &Connection,
+    data: &DataPaths,
+    filter: &MediaFilter,
+    background_only: bool,
+) -> AppResult<Vec<MediaAsset>> {
     let search = filter.search.as_deref().unwrap_or("").trim().to_lowercase();
     let kind = filter.kind.as_deref().unwrap_or("");
     if !kind.is_empty() && !["image", "video", "audio"].contains(&kind) {
@@ -761,9 +770,12 @@ pub fn list_assets(
         "SELECT {MEDIA_COLUMNS} FROM media_assets
          WHERE (?1 = '' OR instr(lower(name), ?1) > 0)
            AND (?2 = '' OR kind = ?2)
+           AND background_only = ?3
          ORDER BY name COLLATE NOCASE"
     ))?;
-    let rows = stmt.query_map(params![search, kind], |row| asset_from_row(row, data))?;
+    let rows = stmt.query_map(params![search, kind, background_only], |row| {
+        asset_from_row(row, data)
+    })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
