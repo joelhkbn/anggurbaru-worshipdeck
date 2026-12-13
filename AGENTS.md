@@ -190,3 +190,5 @@ Before considering a change complete:
 - The public version is 1.0.0. The pre-release 2.0.0 label was internal. Preserve the existing APP_IDENTIFIER, data paths and schema.
 - Automatic backup runs only through WorshipService::poll_automatic_backup after the first UI frame. The worker opens its own SQLite connection. Live pauses at checkpoints and Stop Live resumes. Cancel before managed-file mutations or shutdown. Keep synchronous manual backup off the startup and periodic UI paths.
 - Help uses docs/PANDUAN.md and docs/CEPAT.md at compile time. Use unique level-two topic headings and plain text paragraphs. Rebuild before running tools/package.ps1.
+
+- On dev/v1.3 keep Audience recovery in native UI. Never substitute a missing monitor. Preserve Live navigation, Preview and Stop Live. Revalidate destination on explicit confirmation.

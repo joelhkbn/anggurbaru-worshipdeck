@@ -34,3 +34,4 @@
 | Panduan | Bantuan offline berisi langkah cepat dan topik penggunaan dari persiapan sampai selesai ibadah. |
 
 | Remote HP | Kontrol slide pada item yang sudah Live melalui Mobile Hotspot Windows. Operator mengaktifkan izin di laptop; sesi Monitor hanya bisa melihat. |
+| Pemulihan Audiens | Saat tujuan hilang, output Audiens ditutup tanpa mengubah posisi slide. Navigasi Live, Preview dan Stop Live tetap tersedia. Di Layar, pilih dan konfirmasi monitor terpisah dari operator dan Panggung. Monitor utama membutuhkan persetujuan tambahan. |

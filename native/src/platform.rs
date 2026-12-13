@@ -219,3 +219,24 @@ pub fn bundled_bible_path(code: &str) -> Option<PathBuf> {
     );
     candidates.into_iter().find(|path| path.is_file())
 }
+
+/// Physical window bounds, independent of the operator's egui zoom.
+pub fn operator_bounds() -> Option<RECT> {
+    let title = windows::core::w!("Anggur Baru Worship Deck");
+    let hwnd = unsafe { FindWindowW(None, title) }.ok()?;
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    if pid != unsafe { GetCurrentProcessId() } {
+        return None;
+    }
+    let mut rect = RECT::default();
+    unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut rect) }.ok()?;
+    Some(rect)
+}
+
+pub fn overlaps_operator(m: &MonitorInfo, rect: &RECT) -> bool {
+    rect.right > m.x
+        && rect.left < m.x + m.width as i32
+        && rect.bottom > m.y
+        && rect.top < m.y + m.height as i32
+}

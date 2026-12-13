@@ -650,6 +650,8 @@ pub struct NativeApp {
     pub layout_epoch: u32,
     pub applied_ui_scale: f32,
     pub audience_open: bool,
+    pub recovery: AudienceRecovery,
+    last_screen_check: Option<Instant>,
     pub stage_open: bool,
     pub audience_fullscreen: bool,
     pub stage_fullscreen: bool,
@@ -700,13 +702,11 @@ impl NativeApp {
         let audience_monitor = settings
             .audience_monitor
             .clone()
-            .filter(|key| monitors.iter().any(|m| &m.key == key))
             .or_else(|| non_primary.as_ref().map(|m| m.key.clone()))
             .or_else(|| primary.as_ref().map(|m| m.key.clone()));
         let stage_monitor = settings
             .stage_monitor
             .clone()
-            .filter(|key| monitors.iter().any(|m| &m.key == key))
             .or_else(|| {
                 monitors
                     .iter()
@@ -807,6 +807,8 @@ impl NativeApp {
             layout_epoch: 0,
             applied_ui_scale: ui_scale,
             audience_open: false,
+            recovery: AudienceRecovery::default(),
+            last_screen_check: None,
             stage_open: false,
             audience_fullscreen: has_second_monitor,
             stage_fullscreen: has_second_monitor,
@@ -1893,6 +1895,16 @@ impl NativeApp {
         let actions = std::mem::take(&mut self.pending_actions);
         let had_actions = !actions.is_empty();
         for action in actions {
+            if matches!(
+                action,
+                AppAction::GoLive | AppAction::GoLiveItem(_) | AppAction::SetVjBackground(_)
+            ) {
+                self.check_audience(true);
+            }
+            if !self.recovery.allows(&action) {
+                self.error("Konfirmasi tujuan Audiens di menu Layar.");
+                continue;
+            }
             match action {
                 AppAction::SaveSchedule => {
                     if let Some(id) = self.schedule_id() {
@@ -2093,7 +2105,7 @@ impl NativeApp {
                             if !self.audience_open
                                 && self.monitors.iter().any(|monitor| !monitor.is_primary)
                             {
-                                self.audience_open = true;
+                                self.request_audience(true);
                             }
                             self.refresh_after_live_change();
                         }
@@ -2759,7 +2771,7 @@ impl NativeApp {
                         match service.set_vj_background(&id) {
                             Ok(()) => {
                                 if starting && self.monitors.iter().any(|m| !m.is_primary) {
-                                    self.audience_open = true;
+                                    self.request_audience(true);
                                 }
                                 self.refresh_after_live_change();
                             }
@@ -3314,7 +3326,27 @@ impl NativeApp {
         );
     }
 
+    pub fn reserved_stage(&self) -> Option<&str> {
+        if self.stage_open || self.settings.stage_monitor.is_some() {
+            self.stage_monitor.as_deref()
+        } else {
+            None
+        }
+    }
+
     pub fn set_stage_open(&mut self, open: bool) {
+        if open
+            && self
+                .monitor_for_key(self.stage_monitor.as_deref())
+                .is_none()
+        {
+            self.error("Monitor Panggung tidak terdeteksi.");
+            return;
+        }
+        if open && self.audience_open && self.stage_monitor == self.audience_monitor {
+            self.error("Pilih monitor Panggung yang terpisah dari Audiens.");
+            return;
+        }
         self.stage_open = open;
         if open {
             self.toast(
@@ -3365,8 +3397,6 @@ impl NativeApp {
 
     pub fn monitor_for_key(&self, key: Option<&str>) -> Option<&MonitorInfo> {
         key.and_then(|key| self.monitors.iter().find(|m| m.key == key))
-            .or_else(|| self.monitors.iter().find(|m| !m.is_primary))
-            .or_else(|| self.monitors.first())
     }
 
     pub fn asset_thumbnail(
@@ -3460,6 +3490,7 @@ impl eframe::App for NativeApp {
                 });
             return;
         }
+        self.check_audience(false);
         self.on_tick(&ctx);
         workspace::draw(self, ui);
         crate::dialogs::show(self, &ctx);
@@ -3515,7 +3546,7 @@ impl NativeApp {
         ctx.input_mut(|input| {
             use egui::{Key, Modifiers};
             if input.consume_key(Modifiers::NONE, Key::F7) {
-                self.audience_open = !self.audience_open;
+                self.request_audience(!self.audience_open);
             }
             if input.consume_key(Modifiers::NONE, Key::F8) {
                 let open = !self.stage_open;
@@ -3666,4 +3697,205 @@ fn initialize() -> Result<(WorshipService, AppSettings, StartupInfo, DataPaths),
     let settings = service.settings().map_err(|e| e.to_string())?;
     let startup = service.startup_info().map_err(|e| e.to_string())?;
     Ok((service, settings, startup, paths))
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+    fn screen(key: &str, primary: bool) -> MonitorInfo {
+        MonitorInfo {
+            key: key.into(),
+            name: key.into(),
+            width: 1280,
+            height: 720,
+            x: 0,
+            y: 0,
+            scale_factor: 1.0,
+            is_primary: primary,
+        }
+    }
+    #[test]
+    fn reconnect_requires_fresh_confirmation_and_rejects_wrong_screens() {
+        let mut r = AudienceRecovery::default();
+        let screens = [
+            screen("operator", true),
+            screen("stage", false),
+            screen("projector", false),
+            screen("desk", false),
+        ];
+        r.observe(&screens[..2], Some("projector"));
+        r.observe(&screens, Some("projector"));
+        assert!(r.pending);
+        for key in ["operator", "stage", "desk", "missing"] {
+            r.choice = Some(key.into());
+            assert_eq!(
+                r.confirm(&screens, Some("stage"), |m| m.key == "desk"),
+                None
+            );
+        }
+        r.choice = Some("projector".into());
+        assert_eq!(
+            r.confirm(&screens[..2], Some("stage"), |m| m.key == "desk"),
+            None
+        );
+        assert!(r.pending);
+        r.choice = Some("projector".into());
+        assert_eq!(
+            r.confirm(&screens, Some("stage"), |m| m.key == "desk")
+                .as_deref(),
+            Some("projector")
+        );
+        assert!(!r.pending);
+        r.observe(&[], Some("projector"));
+        r.choice = Some("operator".into());
+        r.primary_ack = true;
+        assert_eq!(
+            r.confirm(&screens, Some("stage"), |m| m.key == "desk")
+                .as_deref(),
+            Some("operator")
+        );
+    }
+    #[test]
+    fn live_navigation_remains_available_during_loss() {
+        use AppAction::*;
+        let mut r = AudienceRecovery::default();
+        r.observe(&[], Some("projector"));
+        for a in [
+            GoLive,
+            GoLiveItem("x".into()),
+            SetVjBackground("x".into()),
+            ClearVj,
+        ] {
+            assert!(!r.allows(&a));
+        }
+        assert!(
+            r.allows(&NextSlide)
+                && r.allows(&PreviousSlide)
+                && r.allows(&JumpSlide(3))
+                && r.allows(&StopLive)
+        );
+        assert!(r.allows(&PreviewSong("x".into())));
+        assert!(r.allows(&OpenSchedule("other".into())));
+    }
+}
+
+#[derive(Default)]
+pub struct AudienceRecovery {
+    pub pending: bool,
+    pub choice: Option<String>,
+    pub primary_ack: bool,
+}
+
+impl AudienceRecovery {
+    fn observe(&mut self, screens: &[MonitorInfo], target: Option<&str>) {
+        if !screens.iter().any(|m| Some(m.key.as_str()) == target) {
+            self.pending = true;
+        }
+        if !screens
+            .iter()
+            .any(|m| Some(m.key.as_str()) == self.choice.as_deref())
+        {
+            self.choice = None;
+            self.primary_ack = false;
+        }
+    }
+
+    fn allows(&self, action: &AppAction) -> bool {
+        !self.pending
+            || !matches!(
+                action,
+                AppAction::GoLive
+                    | AppAction::GoLiveItem(_)
+                    | AppAction::SetVjBackground(_)
+                    | AppAction::ClearVj
+            )
+    }
+
+    pub fn confirm(
+        &mut self,
+        screens: &[MonitorInfo],
+        stage: Option<&str>,
+        operator: impl Fn(&MonitorInfo) -> bool,
+    ) -> Option<String> {
+        let choice = self.choice.as_deref()?;
+        let m = screens.iter().find(|m| m.key == choice)?;
+        if !self.pending
+            || Some(choice) == stage
+            || operator(m)
+            || (m.is_primary && !self.primary_ack)
+        {
+            return None;
+        }
+        *self = Self::default();
+        Some(m.key.clone())
+    }
+}
+
+impl NativeApp {
+    fn check_audience(&mut self, force: bool) {
+        if !force
+            && self
+                .last_screen_check
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(300))
+        {
+            return;
+        }
+        self.last_screen_check = Some(Instant::now());
+        let fresh = platform::list_monitors().unwrap_or_default();
+        let pending = self.recovery.pending;
+        self.recovery
+            .observe(&fresh, self.audience_monitor.as_deref());
+        if self.stage_open && self.stage_monitor == self.audience_monitor && self.audience_open {
+            self.recovery.pending = true;
+        }
+        if self.recovery.pending {
+            self.audience_open = false;
+            if !pending {
+                self.error("Audiens terputus. Pilih tujuan di Layar.");
+            }
+        }
+        if self.stage_open
+            && !fresh
+                .iter()
+                .any(|m| Some(&m.key) == self.stage_monitor.as_ref())
+        {
+            self.stage_open = false;
+            self.error("Monitor Panggung tidak terdeteksi.");
+        }
+        self.monitors = fresh;
+    }
+
+    pub fn request_audience(&mut self, open: bool) {
+        if open {
+            self.check_audience(true);
+        }
+        if open && self.stage_open && self.stage_monitor == self.audience_monitor {
+            self.recovery.pending = true;
+        }
+        self.audience_open = open && !self.recovery.pending;
+        if open && self.recovery.pending {
+            self.error("Pilih tujuan Audiens di Layar.");
+        }
+    }
+
+    pub fn confirm_audience(&mut self) {
+        self.check_audience(true);
+        let Some(rect) = platform::operator_bounds() else {
+            self.error("Layar operator tidak terdeteksi.");
+            return;
+        };
+        let stage = self.reserved_stage().map(str::to_owned);
+        let Some(key) = self
+            .recovery
+            .confirm(&self.monitors, stage.as_deref(), |m| {
+                platform::overlaps_operator(m, &rect)
+            })
+        else {
+            self.error("Pilih monitor terpisah dari operator dan Panggung.");
+            return;
+        };
+        self.audience_monitor = Some(key);
+        self.audience_mode_transition = true;
+        self.audience_open = true;
+    }
 }

@@ -185,3 +185,7 @@ Kode aplikasi ditulis untuk proyek Anggur Baru Worship Deck. Media fixture dan s
 - **WEB — World English Bible** adalah **Public Domain**; “World English Bible” adalah merek dagang eBible.org. Ketentuan di `bibles/LICENSE-WEB.txt`. Sumber: https://ebible.org/engwebp/.
 
 Paket data hanya mengubah format VPL menjadi JSON; kata-kata ayat tidak diubah. Aplikasi ini gratis/non-komersial. Jangan menghapus atribusi atau memakai data AYT untuk tujuan komersial.
+
+## Kandidat dev/v1.3
+
+Jika tujuan Audiens hilang, aplikasi menutup output Audiens tanpa mengganti slide. Preview, navigasi Live, Remote HP yang diizinkan dan Stop Live tetap tersedia. Go Live, VJ dan F7 tidak membuka kembali Audiens. Di panel Live, klik Pulihkan Audiens, pilih layar yang terpisah dari operator dan Panggung, lalu klik Konfirmasi dan tampilkan. Untuk monitor utama, centang Izinkan monitor utama terlebih dahulu. Periksa slide aktif sebelum konfirmasi. Pilihan ini berlaku selama sesi.
