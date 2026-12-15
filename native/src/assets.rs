@@ -232,3 +232,53 @@ pub fn texture_size(handle: &TextureHandle) -> [f32; 2] {
     let size = handle.size_vec2();
     [size.x.max(1.0), size.y.max(1.0)]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fit_rect_handles_cover_contain_and_degenerate_inputs() {
+        let target = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(160.0, 90.0));
+        assert_eq!(fit_rect(target, [0.0, 100.0], "contain"), target);
+
+        // 4:3 inside 16:9: contain fits height (90) -> width 120; cover fits width (160) -> height 120.
+        let contain = fit_rect(target, [400.0, 300.0], "contain");
+        assert!((contain.width() - 120.0).abs() < 0.01);
+        assert!((contain.height() - 90.0).abs() < 0.01);
+
+        let cover = fit_rect(target, [400.0, 300.0], "cover");
+        assert!((cover.width() - 160.0).abs() < 0.01);
+        assert!((cover.height() - 120.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn video_texture_sync_uploads_dedups_and_clears() {
+        let ctx = egui::Context::default();
+        let mut store = VideoTexture::default();
+
+        let mut pass = ctx.run_pass(Default::default(), |ctx| {
+            // seq 0 and None frame are ignored.
+            store.sync(ctx, None, 0);
+            assert!(store.handle.is_none());
+
+            let frame = Arc::new(MediaFrame {
+                width: 4,
+                height: 2,
+                pixels: vec![0xFF00_00FF; 8],
+            });
+            store.sync(ctx, Some(Arc::clone(&frame)), 1);
+            assert_eq!(store.seq, 1);
+            assert_eq!(store.handle.as_ref().unwrap().size(), [4, 2]);
+
+            // Duplicate sequence number is skipped without panic or reset.
+            store.sync(ctx, Some(frame), 1);
+            assert_eq!(store.seq, 1);
+
+            store.clear();
+            assert_eq!(store.seq, 0);
+            assert!(store.handle.is_none());
+        });
+        pass.textures_delta.clear();
+    }
+}

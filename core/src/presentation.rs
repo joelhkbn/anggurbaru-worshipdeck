@@ -1536,6 +1536,51 @@ mod tests {
     }
 
     #[test]
+    fn alert_queues_order_by_priority_and_isolate_stage_from_audience() {
+        let mut engine = PresentationEngine::new();
+        engine.trigger_alert(make_alert("Umum 10", "general", 10, false));
+        engine.trigger_alert(make_alert("Umum 5", "message", 5, false));
+        engine.trigger_alert(make_alert("Umum 30", "nursery", 30, false));
+
+        assert_eq!(
+            engine.audience_snapshot().alert.as_ref().unwrap().text,
+            "Umum 30"
+        );
+        engine.next_alert();
+        assert_eq!(
+            engine.audience_snapshot().alert.as_ref().unwrap().text,
+            "Umum 10"
+        );
+        engine.next_alert();
+        assert_eq!(
+            engine.audience_snapshot().alert.as_ref().unwrap().text,
+            "Umum 5"
+        );
+        engine.next_alert();
+        assert!(engine.audience_snapshot().alert.is_none());
+
+        engine.trigger_alert(make_alert("Stage 1", "stage", 1, true));
+        engine.trigger_alert(make_alert("Stage 9", "stage", 9, true));
+        assert!(engine.audience_snapshot().alert.is_none());
+        assert_eq!(
+            engine.control_snapshot().stage_alert.as_ref().unwrap().text,
+            "Stage 9"
+        );
+        engine.hide_stage_alert();
+        assert!(engine.control_snapshot().stage_alert.is_none());
+        engine.next_stage_alert();
+        assert_eq!(
+            engine.control_snapshot().stage_alert.as_ref().unwrap().text,
+            "Stage 1"
+        );
+
+        engine.trigger_alert(make_alert("Umum baru", "general", 1, false));
+        engine.clear_alerts();
+        assert!(engine.audience_snapshot().alert.is_none());
+        assert!(engine.control_snapshot().stage_alert.is_none());
+    }
+
+    #[test]
     fn removing_live_item_clears_live_but_not_other_items() {
         let mut engine = PresentationEngine::new();
         engine.set_preview("a".into(), song_item(), 0);

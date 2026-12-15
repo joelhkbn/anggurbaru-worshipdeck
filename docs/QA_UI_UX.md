@@ -1,4 +1,4 @@
-# QA UI/UX — Anggur Baru Worship Deck 2.0
+# QA UI/UX — Anggur Baru Worship Deck 1.0.0
 
 Dokumen ini adalah rencana dan catatan eksekusi QA untuk antarmuka native.
 Fokus: alur operator nyata, keterbacaan, konsistensi, dan tidak ada kontrol mati.
@@ -63,7 +63,7 @@ Legenda status: `TODO`, `LULUS`, `GAGAL`, `TERBATAS` (butuh hardware/manual).
 | LAY-02 | P0 | Skala 125/150/175% | Ubah skala di Pengaturan, restart jika perlu | Semua kontrol penting tetap terjangkau; Alkitab search/dock tidak terpotong |
 | LAY-03 | P1 | Jendela minimum 940×580 | Resize ke minimum | Panel dapat digulir; Go Live/nav/Live tidak hilang; tidak ada tumpang tindih |
 | LAY-04 | P1 | Splitter | Geser batas kiri, schedule/pustaka, daftar/kanvas, live/browser | Semua bergerak wajar; state tersimpan |
-| LAY-05 | P1 | Kunci tata letak | Aktifkan kunci, coba geser, reset | Splitter tidak bergerak saat terkunci; status bar jujur; reset memulihkan default |
+| LAY-05 | P1 | Kunci tata letak | Aktifkan kunci di menu Alat, coba geser, reset | Splitter tidak bergerak saat terkunci; reset memulihkan default |
 | LAY-06 | P1 | Judul panjang | Tambah lagu/ayat dengan judul sangat panjang | Judul dipotong dengan elipsis di header/transport; tombol tidak terdorong keluar |
 | LAY-07 | P1 | Empty state | Kosongkan jadwal, preview, live, media, latar | Setiap panel menjelaskan keadaan dan aksi berikutnya; tidak ada area kosong tanpa makna |
 | LAY-08 | P2 | Maximize/restore | Maximize lalu restore | Ukuran dan isi panel kembali wajar; tidak ada flicker/blank permanen |
@@ -165,7 +165,7 @@ Legenda status: `TODO`, `LULUS`, `GAGAL`, `TERBATAS` (butuh hardware/manual).
 | SET-02 | P1 | Output | Ubah monitor, aspect, margin, transisi, logo | Output mengikuti; tidak crash; setelan tersimpan |
 | SET-03 | P1 | Validasi | Isi nilai tidak valid | Ditolak dengan pesan jelas; tidak merusak setelan lama |
 | SET-04 | P1 | Persistensi | Restart setelah ubah setelan | Semua setelan kembali |
-| KB-01 | P0 | Hotkey Live | F5/F6/F7/F8, N/P, Home/End, Ctrl+B/C/L | Aksi sesuai; tidak aktif saat fokus teks/dialog |
+| KB-01 | P0 | Hotkey Live | F5/F6/F7/F8, N/P, Home/End, Ctrl+B/Shift+C/L | Aksi sesuai; tidak aktif saat fokus teks/dialog |
 | KB-02 | P0 | Ctrl+C di teks | Pilih teks Alkitab/lagu, Ctrl+C | Copy teks; bukan Clear |
 | KB-03 | P1 | Esc | Esc di dialog/form/stage | Menutup konteks teratas saja |
 | UX-01 | P1 | Bahasa/istilah | Jelajahi semua layar | Bahasa Indonesia konsisten; istilah Live/Preview/Go Live/Alert/VJ konsisten |
@@ -174,7 +174,7 @@ Legenda status: `TODO`, `LULUS`, `GAGAL`, `TERBATAS` (butuh hardware/manual).
 | UX-04 | P1 | Konfirmasi destruktif | Hapus lagu/item/jadwal/latar/media, restore | Semua minta konfirmasi; batal aman |
 | UX-05 | P1 | Kontras | Periksa teks sekunder/disabled di tema gelap/terang | Kontras cukup; teks tidak tenggelam |
 | UX-06 | P1 | Tooltip toolbar | Hover ikon toolbar | Tooltip nama aksi muncul; ikon dapat dibedakan |
-| UX-07 | P1 | Status bar | Ubah mode/kunci/output | Status bar mencerminkan state nyata (bukan hardcode) |
+| UX-07 | P1 | Status bar | Buka/tutup Audiens/Panggung, hover | Status bar mencerminkan state nyata (`Audiens/Panggung aktif/nonaktif`) dan nama monitor |
 | UX-08 | P2 | Fokus keyboard | Tab melalui dialog | Urutan fokus logis; tidak ada fokus hilang |
 
 ## 4. UX heuristics checklist (ringkas)

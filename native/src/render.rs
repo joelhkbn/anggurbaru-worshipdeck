@@ -646,3 +646,183 @@ fn paint_alert(
     }
     let _ = p;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use worship_core::models::{
+        ActiveAlert, Gradient, ResolvedBackground, TextAlign, TextStyle, TextVAlign,
+    };
+    use worship_core::presentation::{PlaybackState, SlideSection};
+    use worship_core::settings::AppSettings;
+
+    fn sample_view(content: &str, item_type: &str) -> PresentedView {
+        PresentedView {
+            item_id: "item-1".into(),
+            item_type: item_type.into(),
+            title: "Lagu Uji".into(),
+            slide_index: 0,
+            slide_count: 1,
+            slide: Some(RenderSlide {
+                content: content.into(),
+                tag_type: "verse".into(),
+                tag_label: "Verse 1".into(),
+                reference: Some("Yohanes 3:16".into()),
+                style: TextStyle {
+                    font_family: "Segoe UI".into(),
+                    font_size_px: 72,
+                    bold: true,
+                    italic: false,
+                    underline: true,
+                    color: "#FFFFFF".into(),
+                    outline: true,
+                    shadow: true,
+                    align: TextAlign::Center,
+                    valign: TextVAlign::Middle,
+                    background_color: Some("#112233".into()),
+                },
+            }),
+            next_slide: None,
+            sections: vec![SlideSection {
+                tag_type: "verse".into(),
+                tag_label: "Verse 1".into(),
+                slide_index: 0,
+            }],
+            show_labels: true,
+            show_reference: true,
+            background: ResolvedBackground {
+                id: Some("bg".into()),
+                name: "Gradasi".into(),
+                kind: "gradient".into(),
+                color: None,
+                gradient: Some(Gradient {
+                    from: "#101830".into(),
+                    to: "#281430".into(),
+                    angle_deg: 135,
+                }),
+                asset_path: None,
+                asset_managed: false,
+                mime: None,
+                fit: "cover".into(),
+                sha256: None,
+            },
+            media: None,
+            audio: None,
+            playback: PlaybackState::default(),
+            audio_playback: PlaybackState::default(),
+        }
+    }
+
+    #[test]
+    fn safe_rect_clamps_margin_bounds_and_loaded_family_falls_back() {
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1920.0, 1080.0));
+        assert_eq!(safe_rect(rect, -5.0), rect);
+        assert_eq!(safe_rect(rect, 15.0), safe_rect(rect, 99.0));
+
+        let theme = Theme::new(&AppSettings::default(), vec!["Arial".into()]);
+        assert_eq!(loaded_family("arial", &theme), "arial");
+        assert_eq!(loaded_family("Missing Font", &theme), "Segoe UI");
+    }
+
+    #[test]
+    fn paint_output_renders_all_modes_long_text_and_alerts_without_panic() {
+        let ctx = egui::Context::default();
+        let theme = Theme::new(&AppSettings::default(), vec!["Segoe UI".into()]);
+        let mut images = ImageStore::new(&ctx);
+        let long_lyrics = (1..=14)
+            .map(|n| format!("Baris pujian panjang nomor {n} untuk menguji auto fit"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let song_view = sample_view(&long_lyrics, "song");
+        let blank_view = sample_view("", "blank");
+        let logo_view = sample_view("", "logo");
+        let scroll_alert = ActiveAlert {
+            id: "a1".into(),
+            text: "Pengumuman panjang berjalan di layar audiens".into(),
+            category: "nursery".into(),
+            priority: 10,
+            display_mode: "scroll".into(),
+            private_stage_only: false,
+            showed_at: "now".into(),
+        };
+        let static_alert = ActiveAlert {
+            display_mode: "static".into(),
+            category: "message".into(),
+            ..scroll_alert.clone()
+        };
+
+        let mut pass = ctx.run_pass(Default::default(), |ctx| {
+            egui::Area::new(egui::Id::unique("render-test")).show(ctx, |ui| {
+                let painter = ui.painter();
+                // Tiny rect exits early without panicking.
+                paint_output(
+                    painter,
+                    Rect::from_min_size(Pos2::ZERO, Vec2::new(4.0, 4.0)),
+                    &OutputPaint {
+                        view: Some(&song_view),
+                        mode: OutputMode::Normal,
+                        standby: false,
+                        alert: None,
+                        logo_path: None,
+                        background_video: None,
+                        media_video: None,
+                        transition_alpha: 1.0,
+                        now: 1.5,
+                        thumbnail: false,
+                        safe_margin_pct: 5.0,
+                        min_font_px: 20,
+                    },
+                    &mut images,
+                    ctx,
+                    &theme,
+                );
+
+                let full = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0));
+                for (view, mode, standby, alert, compact) in [
+                    (
+                        Some(&song_view),
+                        OutputMode::Normal,
+                        false,
+                        Some(&scroll_alert),
+                        false,
+                    ),
+                    (
+                        Some(&song_view),
+                        OutputMode::ClearText,
+                        false,
+                        Some(&static_alert),
+                        true,
+                    ),
+                    (Some(&song_view), OutputMode::Black, false, None, false),
+                    (Some(&song_view), OutputMode::Logo, false, None, false),
+                    (Some(&blank_view), OutputMode::Normal, false, None, false),
+                    (Some(&logo_view), OutputMode::Normal, false, None, false),
+                    (None, OutputMode::Normal, true, None, false),
+                ] {
+                    paint_output(
+                        painter,
+                        full,
+                        &OutputPaint {
+                            view,
+                            mode,
+                            standby,
+                            alert,
+                            logo_path: None,
+                            background_video: None,
+                            media_video: None,
+                            transition_alpha: 0.8,
+                            now: 2.0,
+                            thumbnail: compact,
+                            safe_margin_pct: 5.0,
+                            min_font_px: 24,
+                        },
+                        &mut images,
+                        ctx,
+                        &theme,
+                    );
+                }
+            });
+        });
+        pass.textures_delta.clear();
+    }
+}

@@ -2252,4 +2252,134 @@ mod easyworship_import_tests {
         );
         service.shutdown();
     }
+
+    #[test]
+    fn delete_schedule_protects_live_unless_forced() {
+        let dir = TempDir::new().unwrap();
+        let service = WorshipService::open(DataPaths::from_root(
+            dir.path().join("data"),
+            dir.path().join("config"),
+        ))
+        .unwrap();
+        let schedule = service.create_schedule("Aktif", None, None, None).unwrap();
+        let item = service
+            .add_blank_item(&schedule.id, "Jeda", None)
+            .unwrap()
+            .item_id;
+        service.open_schedule(&schedule.id, false).unwrap();
+        service.go_live_item(&item).unwrap();
+
+        let denied = service.delete_schedule(&schedule.id, false);
+        assert!(denied.is_err());
+        assert!(service.audience_snapshot().unwrap().live.is_some());
+
+        service.delete_schedule(&schedule.id, true).unwrap();
+        assert!(service.audience_snapshot().unwrap().live.is_none());
+        assert!(service.current_schedule().unwrap().is_none());
+        service.shutdown();
+    }
+
+    #[test]
+    fn relink_item_asset_and_save_item_to_library_behave_safely() {
+        let dir = TempDir::new().unwrap();
+        let service = WorshipService::open(DataPaths::from_root(
+            dir.path().join("data"),
+            dir.path().join("config"),
+        ))
+        .unwrap();
+        let schedule = service.create_schedule("Relink", None, None, None).unwrap();
+        let blank = service
+            .add_blank_item(&schedule.id, "Kosong", None)
+            .unwrap()
+            .item_id;
+        assert!(service.save_item_to_library(&blank).is_err());
+
+        let song = service.create_song(&input("Lagu Asal"), false).unwrap();
+        let song_item = service
+            .add_song_item(&schedule.id, &song.id, None)
+            .unwrap()
+            .item_id;
+        // Deleting the master song causes save_item_to_library to recreate it from the snapshot.
+        service.delete_song(&song.id).unwrap();
+        let recreated = service.save_item_to_library(&song_item).unwrap();
+        assert_eq!(recreated.title, "Lagu Asal");
+        assert_eq!(service.list_songs(&SongFilter::default()).unwrap().len(), 1);
+
+        let image =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/media/worship-test-image.jpg");
+        let imported = service
+            .import_media(&[image.display().to_string()], true)
+            .unwrap()
+            .assets
+            .remove(0);
+        let media_item = service
+            .add_media_item(&schedule.id, &imported.id, "contain", false, None)
+            .unwrap()
+            .item_id;
+        std::fs::remove_file(&imported.path).unwrap();
+        assert_eq!(service.missing_assets(&schedule.id).unwrap().len(), 1);
+
+        // Replacement with different content (PNG) but matching visual kind succeeds.
+        let replacement = dir.path().join("replacement.png");
+        image::RgbImage::new(16, 16).save(&replacement).unwrap();
+        let audio_fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/media/worship-test-audio.wav");
+        assert!(service
+            .relink_item_asset(&media_item, "media", audio_fixture.to_str().unwrap())
+            .is_err());
+        assert!(service
+            .relink_item_asset(
+                &media_item,
+                "media",
+                dir.path().join("absent.png").to_str().unwrap()
+            )
+            .is_err());
+
+        let updated = service
+            .relink_item_asset(&media_item, "media", replacement.to_str().unwrap())
+            .unwrap();
+        assert_eq!(updated.resource_status, "available");
+        assert!(service.missing_assets(&schedule.id).unwrap().is_empty());
+        service.shutdown();
+    }
+
+    #[test]
+    fn change_data_dir_copies_library_and_rejects_nested_or_non_empty_targets() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().join("data");
+        let config = dir.path().join("config");
+        let service =
+            WorshipService::open(DataPaths::from_root(root.clone(), config.clone())).unwrap();
+        service.create_song(&input("Lagu Pindah"), false).unwrap();
+
+        let nested = root.join("nested");
+        assert!(service
+            .change_data_dir(nested.to_str().unwrap(), true)
+            .is_err());
+
+        let non_empty = dir.path().join("non-empty");
+        std::fs::create_dir_all(&non_empty).unwrap();
+        std::fs::write(non_empty.join("marker.txt"), b"x").unwrap();
+        assert!(service
+            .change_data_dir(non_empty.to_str().unwrap(), true)
+            .is_err());
+
+        let target = dir.path().join("data-moved");
+        let moved_path = service
+            .change_data_dir(target.to_str().unwrap(), true)
+            .unwrap();
+        assert!(Path::new(&moved_path).join("library.db").is_file());
+        assert!(config.join("data-location.json").is_file());
+        service.shutdown();
+
+        let moved_service = WorshipService::open(DataPaths::from_root(target, config)).unwrap();
+        assert_eq!(
+            moved_service
+                .list_songs(&SongFilter::default())
+                .unwrap()
+                .len(),
+            1
+        );
+        moved_service.shutdown();
+    }
 }

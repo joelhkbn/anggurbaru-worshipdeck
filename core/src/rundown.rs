@@ -65,7 +65,7 @@ fn status_label(item: &ScheduleItem) -> &'static str {
         "ok" | "available" => "OK",
         "missing" => "Aset hilang",
         "error" => "Periksa",
-        other if other.is_empty() => "OK",
+        "" => "OK",
         _ => "Periksa",
     }
 }

@@ -107,3 +107,126 @@ fn export_blank_and_media_item() {
     assert!(csv.contains("Blank"));
     assert!(csv.contains("Transparan"));
 }
+
+#[test]
+fn export_scripture_logo_background_audio_and_html_escaping() {
+    let (_dir, service) = temp_service();
+    let bible_path = _dir.path().join("bible.json");
+    fs::write(
+        &bible_path,
+        r#"{
+            "format_version": 1,
+            "translation": {
+                "code": "TST",
+                "name": "Alkitab Uji",
+                "language": "id",
+                "copyright": "Fixture",
+                "license": "Public Domain",
+                "source": "Test"
+            },
+            "books": [{
+                "code": "JOH",
+                "name": "Yohanes",
+                "aliases": ["John"],
+                "canon_order": 43,
+                "chapters": [{
+                    "chapter": 3,
+                    "verses": [{"verse": 16, "text": "Karena begitu besar kasih <Allah> & dunia."}]
+                }]
+            }]
+        }"#,
+    )
+    .unwrap();
+    let bible = service
+        .import_bible_json(bible_path.to_str().unwrap(), true)
+        .unwrap();
+
+    let wav_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../fixtures/media/worship-test-audio.wav");
+    let audio = if wav_path.exists() {
+        Some(
+            service
+                .import_media(&[wav_path.display().to_string()], true)
+                .unwrap()
+                .assets
+                .remove(0),
+        )
+    } else {
+        None
+    };
+
+    let bg = service
+        .create_background(&worship_core::models::BackgroundInput {
+            name: "Biru <Tenang>".into(),
+            kind: "color".into(),
+            color: Some("#112233".into()),
+            asset_id: None,
+            gradient: None,
+            fit: "cover".into(),
+            is_global_default: false,
+        })
+        .unwrap();
+
+    let schedule = service
+        .create_schedule(
+            "Ibadah <Khusus> & \"Doa\"",
+            Some("2026-12-13".into()),
+            Some("Op'1".into()),
+            Some("Catatan <script>alert(1)</script>".into()),
+        )
+        .unwrap();
+    let added = service
+        .add_scripture_item(
+            &schedule.id,
+            &bible.id,
+            "Yohanes 3:16",
+            "one_per_slide",
+            1,
+            true,
+            None,
+        )
+        .unwrap();
+    service
+        .set_item_background(&added.item_id, Some(&bg.id))
+        .unwrap();
+    if let Some(ref audio_asset) = audio {
+        service
+            .set_item_audio(&added.item_id, Some(&audio_asset.id), 0.75, true, false)
+            .unwrap();
+    }
+    service
+        .add_logo_item(&schedule.id, "Logo Gereja", Some(&added.item_id))
+        .unwrap();
+
+    let html_path = _dir.path().join("escaped.html");
+    let csv_path = _dir.path().join("escaped.csv");
+    service
+        .export_schedule_rundown(&schedule.id, html_path.to_str().unwrap(), "html")
+        .unwrap();
+    service
+        .export_schedule_rundown(&schedule.id, csv_path.to_str().unwrap(), "csv")
+        .unwrap();
+
+    let html = fs::read_to_string(&html_path).unwrap();
+    assert!(!html.contains("<script>alert(1)</script>"));
+    assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+    assert!(html.contains("Ibadah &lt;Khusus&gt; &amp; &quot;Doa&quot;"));
+    assert!(html.contains("Op&#39;1"));
+    assert!(html.contains("Yohanes 3:16"));
+    assert!(html.contains("Logo Gereja"));
+    assert!(html.contains("Warna: Biru &lt;Tenang&gt;"));
+    if audio.is_some() {
+        assert!(html.contains("(bisu)"));
+    }
+
+    let csv = fs::read_to_string(&csv_path).unwrap();
+    assert!(csv.contains("Ayat;Yohanes 3:16;"));
+    assert!(csv.contains("Logo;Logo Gereja;"));
+
+    assert!(service
+        .export_schedule_rundown(&schedule.id, csv_path.to_str().unwrap(), "xlsx")
+        .is_err());
+    assert!(service
+        .export_schedule_rundown("missing-schedule", csv_path.to_str().unwrap(), "csv")
+        .is_err());
+}

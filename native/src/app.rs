@@ -51,20 +51,6 @@ fn live_needs_schedule_reload(
     cached_schedule != active_schedule
 }
 
-#[cfg(test)]
-mod live_update_tests {
-    use super::live_needs_schedule_reload;
-
-    #[test]
-    fn live_navigation_reuses_the_loaded_schedule() {
-        assert!(!live_needs_schedule_reload(Some("ibadah"), Some("ibadah")));
-        assert!(!live_needs_schedule_reload(None, None));
-        assert!(live_needs_schedule_reload(Some("ibadah"), Some("lain")));
-        assert!(live_needs_schedule_reload(None, Some("ibadah")));
-        assert!(live_needs_schedule_reload(Some("ibadah"), None));
-    }
-}
-
 pub struct NewScheduleForm {
     pub title: String,
     pub service_date: String,
@@ -3641,4 +3627,18 @@ fn initialize() -> Result<(WorshipService, AppSettings, StartupInfo, DataPaths),
     let settings = service.settings().map_err(|e| e.to_string())?;
     let startup = service.startup_info().map_err(|e| e.to_string())?;
     Ok((service, settings, startup, paths))
+}
+
+#[cfg(test)]
+mod live_update_tests {
+    use super::live_needs_schedule_reload;
+
+    #[test]
+    fn live_navigation_reuses_the_loaded_schedule() {
+        assert!(!live_needs_schedule_reload(Some("ibadah"), Some("ibadah")));
+        assert!(!live_needs_schedule_reload(None, None));
+        assert!(live_needs_schedule_reload(Some("ibadah"), Some("lain")));
+        assert!(live_needs_schedule_reload(None, Some("ibadah")));
+        assert!(live_needs_schedule_reload(Some("ibadah"), None));
+    }
 }
