@@ -1,5 +1,6 @@
 [workspace]
 members = ["core", "native"]
+exclude = ["vendor/rfd-0.17.2"]
 resolver = "2"
 
 # Keep the native video conversion loop optimized during operator trials.
@@ -11,3 +12,6 @@ codegen-units = 1
 lto = true
 opt-level = 3
 strip = true
+
+[patch.crates-io]
+rfd = { path = "vendor/rfd-0.17.2" }

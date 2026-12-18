@@ -1,19 +1,54 @@
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use worship_core::error::{AppError, AppResult};
 use worship_core::models::MonitorInfo;
 
-use windows::core::{BOOL, PCWSTR};
+use windows::core::{s, w, BOOL, HRESULT, PCWSTR};
 use windows::Win32::Foundation::{LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, MonitorFromPoint, HDC, HMONITOR, MONITORINFOEXW,
-    MONITOR_DEFAULTTOPRIMARY,
+    EnumDisplayMonitors, GetDC, GetDeviceCaps, GetMonitorInfoW, MonitorFromPoint, ReleaseDC, HDC,
+    HMONITOR, LOGPIXELSX, MONITORINFOEXW, MONITOR_DEFAULTTOPRIMARY,
+};
+use windows::Win32::System::LibraryLoader::{
+    GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
 };
 use windows::Win32::System::Threading::GetCurrentProcessId;
-use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, GetWindowThreadProcessId, SetWindowPos, HWND_TOPMOST, MONITORINFOF_PRIMARY,
     SWP_NOACTIVATE, SWP_SHOWWINDOW,
 };
+
+// GetDpiForMonitor was added in Windows 8.1. Resolve it only from System32
+// so its absence on Windows 7 doesn't stop the process before startup.
+fn monitor_dpi(handle: HMONITOR) -> u32 {
+    type GetMonitorDpi = unsafe extern "system" fn(HMONITOR, i32, *mut u32, *mut u32) -> HRESULT;
+    static GET_MONITOR_DPI: OnceLock<Option<GetMonitorDpi>> = OnceLock::new();
+    let get_dpi = GET_MONITOR_DPI.get_or_init(|| unsafe {
+        // Keep the DLL loaded for the life of the cached function pointer.
+        let dll = LoadLibraryExW(w!("shcore.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
+        let address = GetProcAddress(dll, s!("GetDpiForMonitor"))?;
+        Some(std::mem::transmute::<_, GetMonitorDpi>(address))
+    });
+    if let Some(get_dpi) = get_dpi {
+        let (mut x, mut y) = (0, 0);
+        // MDT_EFFECTIVE_DPI = 0.
+        if unsafe { get_dpi(handle, 0, &mut x, &mut y) }.is_ok() && x > 0 {
+            return x;
+        }
+    }
+    // Windows 7 has a system-wide DPI rather than modern per-monitor DPI.
+    unsafe {
+        let dc = GetDC(None);
+        if !dc.is_invalid() {
+            let x = GetDeviceCaps(Some(dc), LOGPIXELSX);
+            let _ = ReleaseDC(None, dc);
+            if x > 0 {
+                return x as u32;
+            }
+        }
+    }
+    96
+}
 
 unsafe extern "system" fn enumerate_monitor(
     monitor: HMONITOR,
@@ -48,9 +83,7 @@ pub fn list_monitors() -> AppResult<Vec<MonitorInfo>> {
         if !unsafe { GetMonitorInfoW(handle, &mut info.monitorInfo) }.as_bool() {
             continue;
         }
-        let mut dpi_x = 96u32;
-        let mut dpi_y = 96u32;
-        let _ = unsafe { GetDpiForMonitor(handle, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) };
+        let dpi_x = monitor_dpi(handle);
         let device = String::from_utf16_lossy(
             &info.szDevice[..info
                 .szDevice
@@ -99,9 +132,7 @@ pub fn primary_work_area() -> Option<(i32, i32, u32, u32, f64)> {
     if !unsafe { GetMonitorInfoW(handle, &mut info.monitorInfo) }.as_bool() {
         return None;
     }
-    let mut dpi_x = 96u32;
-    let mut dpi_y = 96u32;
-    let _ = unsafe { GetDpiForMonitor(handle, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) };
+    let dpi_x = monitor_dpi(handle);
     let work = info.monitorInfo.rcWork;
     Some((
         work.left,
