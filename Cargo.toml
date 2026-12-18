@@ -1,6 +1,6 @@
 [workspace]
 members = ["core", "native"]
-exclude = ["vendor/rfd-0.17.2"]
+exclude = ["vendor/rfd-0.17.2", "vendor/windows-core-0.62.2"]
 resolver = "2"
 
 # Keep the native video conversion loop optimized during operator trials.
@@ -15,3 +15,4 @@ strip = true
 
 [patch.crates-io]
 rfd = { path = "vendor/rfd-0.17.2" }
+windows-core = { path = "vendor/windows-core-0.62.2" }
