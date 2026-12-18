@@ -496,7 +496,9 @@ fn operator_prepares_and_runs_a_service_across_two_schedules() {
         .join("../fixtures/media/worship-test-video.mp4")
         .to_string_lossy()
         .into_owned();
-    let media = service.import_media(&[video.clone()], true).unwrap();
+    let media = service
+        .import_media(std::slice::from_ref(&video), true)
+        .unwrap();
     assert!(media.errors.is_empty(), "{:?}", media.errors);
     let media = &media.assets[0];
     let background = service.import_backgrounds(&[video]).unwrap();

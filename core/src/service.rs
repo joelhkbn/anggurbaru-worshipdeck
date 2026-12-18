@@ -648,21 +648,56 @@ impl WorshipService {
             warnings: parsed.warnings,
             ..EasyWorshipScheduleImportReport::default()
         };
-        let mut song_ids: HashMap<String, String> = HashMap::new();
+        // Different arrangements can share a title, even within the same source.
+        type Arrangement<'a> = (String, Vec<(&'a str, &'a str, &'a str)>);
+        let mut song_ids: HashMap<Arrangement<'_>, String> = HashMap::new();
         let mut after_item: Option<String> = None;
-        for song in parsed.songs {
-            let key = song.title.trim().to_lowercase();
+        for song in &parsed.songs {
+            let key = (
+                song.title.trim().to_lowercase(),
+                song.slides
+                    .iter()
+                    .map(|slide| {
+                        (
+                            slide.tag_type.as_str(),
+                            slide.tag_label.trim(),
+                            slide.content.trim(),
+                        )
+                    })
+                    .collect(),
+            );
             let song_id = if let Some(existing) = song_ids.get(&key) {
                 report.reused_songs += 1;
                 existing.clone()
             } else {
                 let existing = if reuse_existing {
-                    conn.query_row(
-                        "SELECT id FROM songs WHERE lower(title) = ?1 ORDER BY created_at LIMIT 1",
-                        [&key],
-                        |row| row.get::<_, String>(0),
-                    )
-                    .optional()?
+                    let mut stmt = conn.prepare(
+                        "SELECT id FROM songs WHERE lower(trim(title)) = lower(trim(?1))
+                         ORDER BY created_at, id",
+                    )?;
+                    let candidates =
+                        stmt.query_map([&song.title], |row| row.get::<_, String>(0))?;
+                    let mut matching = None;
+                    for candidate in candidates {
+                        let id = candidate?;
+                        let saved = songs::get(&conn, &id)?;
+                        if saved
+                            .slides
+                            .iter()
+                            .map(|slide| {
+                                (
+                                    slide.tag_type.as_str(),
+                                    slide.tag_label.trim(),
+                                    slide.content.trim(),
+                                )
+                            })
+                            .eq(key.1.iter().copied())
+                        {
+                            matching = Some(id);
+                            break;
+                        }
+                    }
+                    matching
                 } else {
                     None
                 };
@@ -671,7 +706,7 @@ impl WorshipService {
                     report.reused_songs += 1;
                     existing
                 } else {
-                    match songs::create(&mut conn, &song, true) {
+                    match songs::create(&mut conn, song, true) {
                         Ok(created) => {
                             song_ids.insert(key, created.id.clone());
                             report.created_songs += 1;
@@ -2068,34 +2103,40 @@ mod easyworship_import_tests {
         service.shutdown();
     }
 
-    fn write_schedule_fixture(path: &std::path::Path) {
+    fn write_schedule_fixture(path: &Path, entries: &[(&str, &[u8])]) {
         use flate2::write::ZlibEncoder;
         use std::io::Write;
-        let rtf = br"{\rtf1\ansi{\fonttbl{\f0 Arial;}}Verse 1\par Original fixture line one\par Original fixture line two\par\par Chorus\par Original fixture chorus\par}";
-        let mut encoder = ZlibEncoder::new(Vec::new(), flate2::Compression::default());
-        encoder.write_all(rtf).unwrap();
-        let compressed = encoder.finish().unwrap();
-        let table_end = 0x3E + 0x718;
-        let mut record = vec![0u8; 0x718];
-        let title = b"Schedule Fixture";
-        record[..title.len()].copy_from_slice(title);
-        let author = b"Fixture Author\0\0";
-        record[0x133..0x133 + author.len()].copy_from_slice(author);
-        let copyright = b"Fixture Copyright\0\0";
-        record[0x166..0x166 + copyright.len()].copy_from_slice(copyright);
-        record[0x320..0x324].copy_from_slice(&(table_end as u32).to_le_bytes());
-        record[0x334] = 1;
+
+        let table_end = 0x3E + entries.len() * 0x718;
+        let mut records = Vec::new();
+        let mut blobs = Vec::new();
+        for (title, rtf) in entries {
+            let mut encoder = ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+            encoder.write_all(rtf).unwrap();
+            let compressed = encoder.finish().unwrap();
+            let mut record = vec![0u8; 0x718];
+            record[..title.len()].copy_from_slice(title.as_bytes());
+            let author = b"Fixture Author\0\0";
+            record[0x133..0x133 + author.len()].copy_from_slice(author);
+            let copyright = b"Fixture Copyright\0\0";
+            record[0x166..0x166 + copyright.len()].copy_from_slice(copyright);
+            let offset = (table_end + blobs.len()) as u32;
+            record[0x320..0x324].copy_from_slice(&offset.to_le_bytes());
+            record[0x334] = 1;
+            records.extend_from_slice(&record);
+            blobs.extend_from_slice(&(compressed.len() as u32).to_le_bytes());
+            blobs.extend_from_slice(&compressed);
+        }
         let mut data = Vec::new();
         data.extend_from_slice(b"EasyWorship Schedule File Version ");
         data.extend_from_slice(b"   5");
         data.extend_from_slice(&[0x00, 0x1a]);
         data.extend_from_slice(&5.0f64.to_le_bytes());
         data.extend_from_slice(&5.0f64.to_le_bytes());
-        data.extend_from_slice(&1u32.to_le_bytes());
+        data.extend_from_slice(&(entries.len() as u32).to_le_bytes());
         data.extend_from_slice(&0x718u16.to_le_bytes());
-        data.extend_from_slice(&record);
-        data.extend_from_slice(&(compressed.len() as u32).to_le_bytes());
-        data.extend_from_slice(&compressed);
+        data.extend_from_slice(&records);
+        data.extend_from_slice(&blobs);
         std::fs::write(path, data).unwrap();
     }
 
@@ -2105,7 +2146,13 @@ mod easyworship_import_tests {
         let paths = DataPaths::from_root(dir.path().join("data"), dir.path().join("config"));
         let service = WorshipService::open(paths).unwrap();
         let source = dir.path().join("Fixture Service.ews");
-        write_schedule_fixture(&source);
+        write_schedule_fixture(
+            &source,
+            &[(
+                "Schedule Fixture",
+                br"{\rtf1\ansi{\fonttbl{\f0 Arial;}}Verse 1\par Original fixture line one\par Original fixture line two\par\par Chorus\par Original fixture chorus\par}",
+            )],
+        );
         let source = source.to_str().unwrap();
 
         let report = service
@@ -2132,6 +2179,78 @@ mod easyworship_import_tests {
             .import_easyworship_schedule(source, true, false)
             .is_err());
         service.shutdown();
+    }
+
+    #[test]
+    fn preserves_same_title_arrangements_in_easyworship_schedule() {
+        const TITLE: &str = "Schedule Fixture";
+        const A: &[u8] = br"{\rtf1\ansi Verse 1\par Fixture arrangement alpha\par}";
+        const B: &[u8] = br"{\rtf1\ansi Verse 1\par Fixture arrangement beta\par}";
+        for reuse_existing in [false, true] {
+            let dir = TempDir::new().unwrap();
+            let paths = DataPaths::from_root(dir.path().join("data"), dir.path().join("config"));
+            let service = WorshipService::open(paths).unwrap();
+            let source = dir.path().join("Three Songs.ews");
+            write_schedule_fixture(&source, &[(TITLE, A), (TITLE, B), (TITLE, A)]);
+            let source = source.to_str().unwrap();
+            let preview = service.preview_easyworship_schedule(source).unwrap();
+            assert_eq!(preview.songs.len(), 3);
+            assert_eq!(
+                preview.songs[0].slides[0].content,
+                "Fixture arrangement alpha"
+            );
+            assert_eq!(
+                preview.songs[1].slides[0].content,
+                "Fixture arrangement beta"
+            );
+            assert_eq!(
+                preview.songs[2].slides[0].content,
+                preview.songs[0].slides[0].content
+            );
+            assert!(service
+                .list_songs(&SongFilter::default())
+                .unwrap()
+                .is_empty());
+            assert!(service.list_schedules().unwrap().is_empty());
+
+            let mut different = preview.songs[0].clone();
+            different.slides[0].content = "Existing unrelated lyrics".into();
+            let different = service.create_song(&different, true).unwrap();
+            let same = service.create_song(&preview.songs[0], true).unwrap();
+            let report = service
+                .import_easyworship_schedule(source, reuse_existing, true)
+                .unwrap();
+            assert_eq!(report.imported_items, 3);
+            assert_eq!(report.created_songs, if reuse_existing { 1 } else { 2 });
+            assert_eq!(report.reused_songs, if reuse_existing { 2 } else { 1 });
+            assert_eq!(report.skipped_items, 0);
+            let schedule = service.get_schedule(&report.schedule_id).unwrap();
+            let items = &schedule.items;
+            assert_eq!(items.len(), 3);
+            for (item, expected) in items.iter().zip(&preview.songs) {
+                let ItemSnapshot::Song(song) = &item.snapshot else {
+                    panic!("Expected a song snapshot");
+                };
+                assert_eq!(song.slides.len(), expected.slides.len());
+                for (saved, source) in song.slides.iter().zip(&expected.slides) {
+                    assert_eq!(saved.content, source.content);
+                    assert_eq!(saved.tag_type, source.tag_type);
+                    assert_eq!(saved.tag_label, source.tag_label);
+                }
+                assert_ne!(item.resource_id.as_deref(), Some(different.id.as_str()));
+            }
+            assert_eq!(items[0].resource_id, items[2].resource_id);
+            assert_ne!(items[0].resource_id, items[1].resource_id);
+            assert_eq!(
+                items[0].resource_id.as_deref() == Some(same.id.as_str()),
+                reuse_existing
+            );
+            assert_eq!(
+                service.get_song(&different.id).unwrap().slides[0].content,
+                "Existing unrelated lyrics"
+            );
+            service.shutdown();
+        }
     }
 
     #[test]

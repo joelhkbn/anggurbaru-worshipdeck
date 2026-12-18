@@ -4130,6 +4130,12 @@ mod tests {
 
 #[test]
 fn recovery_menu_requires_a_click_on_a_destination_then_confirmation() {
+    exercise_recovery_menu(false);
+    exercise_recovery_menu(true);
+}
+
+#[cfg(test)]
+fn exercise_recovery_menu(primary: bool) {
     use crate::app::AudienceRecovery;
     let ctx = egui::Context::default();
     let mut recovery = AudienceRecovery {
@@ -4144,7 +4150,7 @@ fn recovery_menu_requires_a_click_on_a_destination_then_confirmation() {
         x: 1280,
         y: 0,
         scale_factor: 1.0,
-        is_primary: false,
+        is_primary: primary,
     };
     let mut frame = |events: Vec<egui::Event>| {
         let mut confirmed = false;
@@ -4182,5 +4188,12 @@ fn recovery_menu_requires_a_click_on_a_destination_then_confirmation() {
     assert!(!frame(click(30.0)));
     assert!(!frame(click(9.0)));
     assert!(!frame(vec![]));
-    assert!(frame(click(30.0)));
+    if primary {
+        assert!(!frame(click(52.0)));
+        assert!(!frame(click(30.0)));
+        assert!(!frame(vec![]));
+        assert!(frame(click(52.0)));
+    } else {
+        assert!(frame(click(30.0)));
+    }
 }

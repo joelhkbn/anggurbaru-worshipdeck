@@ -480,11 +480,9 @@ mod tests {
         assert!(http(addr, "POST", "/api/forward", Some(&tokens[1]), &valid)
             .starts_with("HTTP/1.1 403"));
     }
-    #[test]
-    fn derives_remote_from_real_live_engine_without_exposing_preview() {
-        use worship_core::presentation::{PresentationEngine, PresentedItem};
-        let mut engine = PresentationEngine::new();
-        let item = |title: &str, lines: &[&str]| PresentedItem {
+    use worship_core::presentation::{PresentationEngine, PresentedItem};
+    fn test_song(title: &str, lines: &[&str]) -> PresentedItem {
+        PresentedItem {
             item_type: "song".into(),
             title: title.into(),
             slides: lines
@@ -505,8 +503,61 @@ mod tests {
             audio_volume: 1.0,
             audio_muted: false,
             audio_loop: false,
+        }
+    }
+    #[test]
+    fn operator_queue_rechecks_local_priority_revision_and_access_before_navigation() {
+        let (_srv, addr, tokens, snapshot, alive, commands) =
+            start_listener(Hotspot::loopback(), 0, false).unwrap();
+        let ctx = egui::Context::default();
+        let qrs = std::array::from_fn(|i| make_qr(&ctx, &url(addr, &tokens[i]), i).unwrap());
+        let operator = tokens[1].clone();
+        let mut remote = MobileRemote {
+            enabled: true,
+            server: Some(RemoteServer {
+                addr,
+                tokens,
+                snapshot,
+                alive: alive.clone(),
+                commands,
+                qrs,
+            }),
+            ..Default::default()
         };
-        engine.go_live_item("one".into(), item("Live", &["Satu", "Dua"]), 0);
+        let mut engine = PresentationEngine::new();
+        engine.go_live_item("one".into(), test_song("Live", &["Satu", "Dua", "Tiga"]), 0);
+        let send = |revision: u64| {
+            let headers = format!("Origin: http://{addr}\r\nX-Worship-Revision: {revision}\r\n");
+            assert!(
+                http(addr, "POST", "/api/forward", Some(&operator), &headers)
+                    .starts_with("HTTP/1.1 202")
+            );
+        };
+        let first = engine.control_snapshot();
+        assert_eq!(remote.tick(Some(&first), true), None);
+        send(first.revision);
+        assert_eq!(remote.tick(Some(&first), false), None);
+        assert_eq!(remote.tick(Some(&first), true), None);
+        send(first.revision);
+        remote.enabled = false;
+        assert_eq!(remote.tick(Some(&first), true), None);
+        remote.enabled = true;
+        assert_eq!(remote.tick(Some(&first), true), None);
+        send(first.revision);
+        engine.next_slide();
+        let second = engine.control_snapshot();
+        assert_eq!(remote.tick(Some(&second), true), None);
+        send(second.revision);
+        assert_eq!(remote.tick(Some(&second), true), Some(Direction::Forward));
+        send(second.revision);
+        alive.store(false, Ordering::Relaxed);
+        assert_eq!(remote.tick(Some(&second), true), None);
+        assert!(!remote.enabled && !remote.running());
+    }
+    #[test]
+    fn derives_remote_from_real_live_engine_without_exposing_preview() {
+        let mut engine = PresentationEngine::new();
+        engine.go_live_item("one".into(), test_song("Live", &["Satu", "Dua"]), 0);
         let initial = Snapshot::from_control(Some(&engine.control_snapshot()), true);
         assert_eq!((&*initial.current, &*initial.next), ("Satu", "Dua"));
         assert!(initial.forward && !initial.previous);

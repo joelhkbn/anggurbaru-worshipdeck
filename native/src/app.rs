@@ -3756,6 +3756,21 @@ mod recovery_tests {
         );
     }
     #[test]
+    fn rejected_confirmation_invalidates_prior_primary_consent() {
+        let mut recovery = AudienceRecovery {
+            pending: true,
+            choice: Some("P".into()),
+            primary_ack: true,
+        };
+        let displays = [screen("P", true)];
+        assert!(recovery.confirm(&displays, None, |_| true).is_none());
+        assert!(recovery.pending);
+        assert!(recovery.confirm(&displays, None, |_| false).is_none());
+        assert!(recovery.choice.is_none());
+        assert!(!recovery.primary_ack);
+    }
+
+    #[test]
     fn live_navigation_remains_available_during_loss() {
         use AppAction::*;
         let mut r = AudienceRecovery::default();
@@ -3817,12 +3832,14 @@ impl AudienceRecovery {
         stage: Option<&str>,
         operator: impl Fn(&MonitorInfo) -> bool,
     ) -> Option<String> {
-        let choice = self.choice.as_deref()?;
+        // A failed validation consumes the selection and any primary-screen consent.
+        let choice = self.choice.take()?;
+        let primary_ack = std::mem::take(&mut self.primary_ack);
         let m = screens.iter().find(|m| m.key == choice)?;
         if !self.pending
-            || Some(choice) == stage
+            || Some(choice.as_str()) == stage
             || operator(m)
-            || (m.is_primary && !self.primary_ack)
+            || (m.is_primary && !primary_ack)
         {
             return None;
         }

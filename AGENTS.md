@@ -192,3 +192,7 @@ Before considering a change complete:
 - Help uses docs/PANDUAN.md and docs/CEPAT.md at compile time. Use unique level-two topic headings and plain text paragraphs. Rebuild before running tools/package.ps1.
 
 - On dev/v1.3 keep Audience recovery in native UI. Never substitute a missing monitor. Preserve Live navigation, Preview and Stop Live. Revalidate destination on explicit confirmation.
+
+## Packaging dev/v1.3
+
+Run tools/test-beta-package.ps1 before tools/package.ps1 for v1.3.0-beta.1. Keep the Beta installation folder, shortcuts and uninstall keys separate from stable. Both use the same library. Keep v1.0.0 marked latest stable. Verify the uploaded SHA-256 digests.

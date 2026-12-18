@@ -1,4 +1,4 @@
-# Lembar cepat operator
+# Lembar cepat operator v1.3.0-beta.1
 
 ## Sebelum ibadah
 
@@ -24,7 +24,7 @@ Clear (Ctrl+Shift+C) menyembunyikan teks. Black (Ctrl+B) menghitamkan layar. Log
 
 Salah tayang? Tekan Black. Perbaiki pilihan di Preview. Tekan F5 saat siap. Go Live menonaktifkan Black dan langsung menampilkan pilihan baru.
 
-Proyektor kosong? Lihat indikator LIVE dan status Audiens di bawah. Jika Audiens nonaktif, tekan F7. Periksa monitor tujuan di Layar serta sumber masukan proyektor.
+Proyektor kosong? Lihat indikator LIVE dan status Audiens di bawah. Jika Pulihkan Audiens muncul, sambungkan ulang HDMI, klik Pulihkan Audiens dan pilih layar jemaat yang terpisah dari operator dan Panggung. Untuk monitor utama, centang Izinkan monitor utama. Cek slide Live lalu klik Konfirmasi dan tampilkan. Jika Audiens hanya dinonaktifkan, tekan F7. Periksa monitor tujuan di Layar serta sumber masukan proyektor.
 
 Pintasan tidak bekerja? Tutup dialog, klik area kosong di panel operator lalu ulangi. Tombol dapat dipakai langsung dengan tetikus.
 

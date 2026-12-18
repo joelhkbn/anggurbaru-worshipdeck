@@ -12,9 +12,9 @@ Baru pertama mencoba? Siapkan satu komputer tanpa proyektor dan kecilkan volume.
 
 ## Memasang dan membuka
 
-Gunakan Windows 10 atau 11 versi 64 bit. Pilih salah satu paket berikut.
+Versi uji v1.3.0-beta.1 berjalan di Windows 10 atau 11 versi 64 bit. Ekspor pustaka sebelum mencoba versi uji karena folder data dipakai bersama versi stabil. Pilih salah satu paket berikut.
 
-Pemasang. Buka berkas yang berakhir dengan setup.exe. Ikuti petunjuk hingga selesai. Jalankan Anggur Baru Worship Deck dari menu Mulai Windows.
+Pemasang. Buka berkas yang berakhir dengan setup.exe. Ikuti petunjuk hingga selesai. Tutup versi stabil, lalu jalankan Anggur Baru Worship Deck Beta dari menu Mulai Windows.
 
 Portable. Klik kanan berkas yang berakhir dengan portable.zip, pilih Ekstrak Semua, lalu buka aplikasi dari folder hasil ekstraksi. Pertahankan folder bibles dan samples di samping aplikasi.
 
@@ -59,6 +59,17 @@ Untuk mencoba satu rangkaian lengkap, pilih Berkas → Impor proyek jadwal. Buka
 6. Uji satu slide yang aman dilihat siapa pun. Pastikan jemaat hanya melihat tayangan, lalu periksa keterbacaan dari baris belakang. Uji suara video bersama tim audio.
 
 Stop Live menghentikan materi yang sedang tayang. Jendela Audiens dan Panggung diatur sendiri melalui Layar. Menutup Audiens dapat memperlihatkan desktop Windows di proyektor.
+
+## Memulihkan Audiens setelah HDMI terputus
+
+Jika Windows kehilangan layar jemaat, Worship Deck menutup Audiens. Slide Live tetap di posisi terakhir sampai Anda atau operator Remote HP berpindah slide. Preview dan Stop Live tetap tersedia. F7, Go Live dan VJ tidak dapat membuka kembali Audiens selama pemulihan.
+
+1. Sambungkan kembali proyektor. Tunggu sampai Windows mendeteksi layarnya. Pastikan jendela operator berada sepenuhnya di layar laptop.
+2. Di panel Live, klik Pulihkan Audiens. Pilih layar jemaat yang terpisah dari jendela operator dan Panggung. Jika belum ada tujuan aman, biarkan Audiens tertutup.
+3. Jika proyektor adalah monitor utama, periksa identitas layar lalu centang Izinkan monitor utama.
+4. Periksa slide di Monitor Live. Klik Konfirmasi dan tampilkan. Cek hasilnya di proyektor. Pilihan ini berlaku selama sesi.
+
+Uji sambungan dan pemulihan pada perangkat Anda sebelum ibadah. Putus sambung yang sangat singkat dapat luput dari pemeriksaan Windows.
 
 ## Menyusun Jadwal
 
@@ -199,7 +210,7 @@ Untuk tiap jenis, klik Muat pratinjau. Periksa hasil dan peringatan, konfirmasi 
 
 Salah tayang. Tekan Ctrl+B untuk Black, perbaiki Preview dan tekan F5 saat siap menayangkan kembali.
 
-Proyektor kosong. Periksa kabel, sumber masukan dan mode Perluas di Windows. Periksa tujuan di Layar dan status Audiens. Jika nonaktif, tekan F7. Jika SIAP, pilih materi lalu F5. Bila Black atau Logo aktif, tekan tombol itu lagi.
+Proyektor kosong. Periksa kabel, sumber masukan dan mode Perluas di Windows. Periksa tujuan di Layar dan status Audiens. Jika muncul Pulihkan Audiens, ikuti topik pemulihan HDMI. Jika Audiens hanya dinonaktifkan, tekan F7. Jika SIAP, pilih materi lalu F5. Bila Black atau Logo aktif, tekan tombol itu lagi.
 
 Latar terlihat tetapi teks hilang. Periksa Clear dan apakah Anda sedang memakai Latar Live Mandiri. Jika perlu pilih lagu di Preview kemudian Go Live.
 
