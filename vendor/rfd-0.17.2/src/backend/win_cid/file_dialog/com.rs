@@ -11,10 +11,24 @@ pub use windows_sys::{
 };
 
 #[cfg(target_vendor = "win7")]
-#[link(name = "ole32")]
-extern "system" {
-    // Unlike combase.dll, ole32.dll exports this allocator API on Windows 7.
-    fn CoTaskMemFree(pv: *const c_void);
+unsafe fn free_shell_path(ptr: *const c_void) {
+    use std::sync::OnceLock;
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+
+    type Free = unsafe extern "system" fn(*const c_void);
+    static FREE: OnceLock<Option<Free>> = OnceLock::new();
+    let free = FREE.get_or_init(|| unsafe {
+        // COM already loaded the system Ole32, which exports this API on Win7.
+        let ole32 = GetModuleHandleW(windows_sys::w!("ole32.dll"));
+        if ole32.is_null() {
+            return None;
+        }
+        GetProcAddress(ole32, windows_sys::s!("CoTaskMemFree"))
+            .map(|address| std::mem::transmute::<_, Free>(address))
+    });
+    if let Some(free) = free {
+        unsafe { free(ptr) };
+    }
 }
 
 pub(crate) type Result<T> = std::result::Result<T, HRESULT>;
@@ -109,7 +123,7 @@ impl IShellItem {
             let dname = dname.assume_init();
             let fname = read_to_string(dname);
             #[cfg(target_vendor = "win7")]
-            CoTaskMemFree(dname.cast());
+            free_shell_path(dname.cast());
             #[cfg(not(target_vendor = "win7"))]
             windows_sys::Win32::System::Com::CoTaskMemFree(dname.cast());
             fname
