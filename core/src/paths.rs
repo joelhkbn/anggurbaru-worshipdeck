@@ -5,6 +5,14 @@ use std::path::{Path, PathBuf};
 
 pub const APP_IDENTIFIER: &str = "id.anggurbaru.worshipdeck";
 
+// Keep a 32-bit process from sharing the default SQLite library and crash
+// marker with a concurrently running 64-bit copy. There is no auto-migration.
+const APP_DATA_IDENTIFIER: &str = if cfg!(all(windows, target_arch = "x86")) {
+    "id.anggurbaru.worshipdeck.x86"
+} else {
+    APP_IDENTIFIER
+};
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DataPathsInfo {
@@ -38,13 +46,13 @@ struct DataLocation {
 
 fn app_data_dir() -> AppResult<PathBuf> {
     if let Some(appdata) = std::env::var_os("APPDATA") {
-        return Ok(PathBuf::from(appdata).join(APP_IDENTIFIER));
+        return Ok(PathBuf::from(appdata).join(APP_DATA_IDENTIFIER));
     }
     if let Some(home) = std::env::var_os("USERPROFILE") {
         return Ok(PathBuf::from(home)
             .join("AppData")
             .join("Roaming")
-            .join(APP_IDENTIFIER));
+            .join(APP_DATA_IDENTIFIER));
     }
     Err(AppError::msg(
         "Folder data pengguna tidak ditemukan. Set ABW_DATA_DIR untuk memilih folder data.",
@@ -172,6 +180,15 @@ pub fn is_safe_archive_path(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn architecture_default_keeps_x86_and_x64_libraries_apart() {
+        assert_eq!(APP_IDENTIFIER, "id.anggurbaru.worshipdeck");
+        #[cfg(all(windows, target_arch = "x86"))]
+        assert_eq!(APP_DATA_IDENTIFIER, "id.anggurbaru.worshipdeck.x86");
+        #[cfg(not(all(windows, target_arch = "x86")))]
+        assert_eq!(APP_DATA_IDENTIFIER, APP_IDENTIFIER);
+    }
 
     #[test]
     fn archive_paths_reject_traversal_and_absolute_paths() {
