@@ -94,6 +94,8 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport,
         renderer: eframe::Renderer::Wgpu,
+        #[cfg(target_vendor = "win7")]
+        wgpu_options: win7_wgpu_options(),
         ..Default::default()
     };
     eframe::run_native(
@@ -101,4 +103,16 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| Ok(Box::new(NativeApp::new(cc)))),
     )
+}
+
+#[cfg(target_vendor = "win7")]
+fn win7_wgpu_options() -> eframe::WgpuConfiguration {
+    use eframe::egui_wgpu::{WgpuSetup, WgpuSetupCreateNew};
+    let mut setup = WgpuSetupCreateNew::without_display_handle();
+    // Ignore any inherited WGPU_BACKEND override: this binary ships GL only.
+    setup.instance_descriptor.backends = wgpu::Backends::GL;
+    eframe::WgpuConfiguration {
+        wgpu_setup: WgpuSetup::CreateNew(setup),
+        ..Default::default()
+    }
 }
