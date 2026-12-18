@@ -8,7 +8,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 Push-Location (Split-Path $PSScriptRoot -Parent)
 try {
     $manifest = Get-Content -Raw native/Cargo.toml
-    if ($manifest -notmatch '(?m)^version = "(\d+\.\d+\.\d+)"') {
+    if ($manifest -notmatch '(?m)^version = "(\d+\.\d+\.\d+(?:-[a-z0-9.]+)?)"') {
         throw 'Versi aplikasi tidak ditemukan.'
     }
     $version = $Matches[1]

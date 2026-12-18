@@ -291,3 +291,7 @@ Installer:
 cd installer
 & "$env:LOCALAPPDATA\tauri\NSIS\makensis.exe" worship-deck.nsi
 ```
+
+## dev/v1.3 — Pemulihan Audiens
+
+Uji terisolasi mencakup pemilihan dan konfirmasi melalui egui, tujuan hilang dan tersambung kembali, konflik Panggung dan operator, persetujuan monitor utama serta navigasi Live. Tidak ada pengujian HDMI fisik. Deteksi berdasarkan enumerasi Windows tiap 300 ms dan saat membuka output. Sambungan yang berubah lalu kembali dengan kunci yang sama di antara pemeriksaan dapat luput.

@@ -1,18 +1,20 @@
-# Anggur Baru Worship Deck 1.0.0
+# Anggur Baru Worship Deck 1.3.0-beta.1
 
 **Pertama kali bertugas?** Buka [Panduan pemula](docs/PANDUAN.md) untuk latihan dua slide atau [lembar cepat](docs/CEPAT.md) untuk urutan ibadah. Keduanya tersedia tanpa internet di **Bantuan → Panduan** dan sebagai PANDUAN.txt serta CEPAT.txt di folder aplikasi.
 
-[Unduh untuk Windows 10/11 x64](https://github.com/joelhkbn/anggurbaru-worshipdeck/releases/tag/v1.0.0). Gunakan setup.exe untuk instalasi atau ekstrak seluruh ZIP portable. Paket Alkitab AYT disertakan sesuai ketentuan nonkomersial dan atribusi di folder bibles.
+[Unduh untuk Windows 10/11 x64](https://github.com/joelhkbn/anggurbaru-worshipdeck/releases/tag/v1.3.0-beta.1). Gunakan setup.exe untuk instalasi atau ekstrak seluruh ZIP portable. Paket Alkitab AYT disertakan sesuai ketentuan nonkomersial dan atribusi di folder bibles.
+
+**Prarilis dari dev/v1.3.** Uji pemulihan HDMI dan Remote HP pada perangkat Anda sebelum ibadah. Pengujian proyektor dan HP fisik belum selesai. Installer Beta memakai folder dan pintasan terpisah. Kedua versi memakai pustaka yang sama. Ekspor pustaka lalu tutup versi stabil sebelum mencoba beta. [Versi stabil v1.0.0](https://github.com/joelhkbn/anggurbaru-worshipdeck/releases/tag/v1.0.0) tetap tersedia.
 
 ## Unduhan Windows x64
 
 | Pilihan | Kapan digunakan |
 |---|---|
-| [Installer v1.0.0](https://github.com/joelhkbn/anggurbaru-worshipdeck/releases/download/v1.0.0/Anggur-Baru-Worship-Deck_1.0.0_x64-setup.exe) | Untuk komputer operator. Setelah instalasi, buka lewat menu Mulai. |
-| [ZIP portable](https://github.com/joelhkbn/anggurbaru-worshipdeck/releases/download/v1.0.0/Anggur-Baru-Worship-Deck_1.0.0_x64-portable.zip) | Ekstrak semua berkas lalu buka Anggur Baru Worship Deck.exe. Pustaka disimpan di komputer. |
-| [SHA-256](https://github.com/joelhkbn/anggurbaru-worshipdeck/releases/download/v1.0.0/CHECKSUMS.txt) | Untuk memeriksa integritas unduhan. Paket belum ditandatangani secara digital. |
+| [Installer v1.3.0-beta.1](https://github.com/joelhkbn/anggurbaru-worshipdeck/releases/download/v1.3.0-beta.1/Anggur-Baru-Worship-Deck_1.3.0-beta.1_x64-setup.exe) | Untuk komputer operator. Setelah instalasi, buka lewat menu Mulai. |
+| [ZIP portable](https://github.com/joelhkbn/anggurbaru-worshipdeck/releases/download/v1.3.0-beta.1/Anggur-Baru-Worship-Deck_1.3.0-beta.1_x64-portable.zip) | Ekstrak semua berkas lalu buka Anggur Baru Worship Deck.exe. Pustaka disimpan di komputer. |
+| [SHA-256](https://github.com/joelhkbn/anggurbaru-worshipdeck/releases/download/v1.3.0-beta.1/CHECKSUMS.txt) | Untuk memeriksa integritas unduhan. Paket belum ditandatangani secara digital. |
 
-Anggur Baru Worship Deck menampilkan lirik, ayat, gambar dan video saat ibadah. Aplikasi bekerja tanpa internet. Bila pernah memakai build uji 2.0.0, ekspor pustaka lebih dulu. Rilis v1.0.0 memakai folder data yang sama.
+Anggur Baru Worship Deck menampilkan lirik, ayat, gambar dan video saat ibadah. Aplikasi bekerja tanpa internet. Bila pernah memakai build uji 2.0.0, ekspor pustaka lebih dulu. Rilis v1.3.0-beta.1 memakai folder data yang sama.
 
 ## Menayangkan materi pertama
 
@@ -22,9 +24,9 @@ Anggur Baru Worship Deck menampilkan lirik, ayat, gambar dan video saat ibadah. 
 4. Tekan **F6** atau klik indikator **LIVE** untuk berhenti. Periksa status Audiens dan Panggung sebelum meninggalkan komputer.
 
 
-## Remote HP (build pengembangan)
+## Remote HP (beta)
 
-Remote browser lokal untuk Android/iPhone. Laptop menjalankan Mobile Hotspot Windows dan tetap menjadi sumber tayangan. Sesi Monitor hanya bisa melihat; sesi operator perlu izin dari laptop untuk maju/mundur dalam item Live. Default mati. Lihat [Panduan operator](docs/PANDUAN.md#remote-hp-lewat-mobile-hotspot). Fitur ini belum ada pada unduhan rilis 1.0.0.
+Remote browser lokal untuk Android/iPhone. Laptop menjalankan Mobile Hotspot Windows dan tetap menjadi sumber tayangan. Sesi Monitor hanya bisa melihat; sesi operator perlu izin dari laptop untuk maju/mundur dalam item Live. Default mati. Lihat [Panduan operator](docs/PANDUAN.md#remote-hp-lewat-mobile-hotspot).
 ## Fitur
 
 - **Schedule** — tambah lagu, ayat, media, blank, logo; urut ulang, duplikat, hapus dengan konfirmasi, catatan panggung, latar/audio per item, reset latar otomatis. Klik item untuk memuat ke Preview; klik ganda untuk Go Live.
@@ -151,13 +153,9 @@ Pilih **Jadwal → Impor jadwal EasyWorship (.ews)…**, pilih berkas, lalu setu
 - Engine otoritatif memisahkan Preview dan Live; UI hanya membaca snapshot dan mengirim command lewat service.
 - Detail aturan engineering ada di [`AGENTS.md`](AGENTS.md).
 
-## Verifikasi v1.0.0
+## Verifikasi beta
 
-- 141 tes reguler, 5 tes tambahan audio/video Windows dan 1 tes paket Alkitab lulus. Lima tes khusus sumber eksternal dan pembuatan ulang contoh dilewati.
-- Build rilis, pemeriksaan format, cargo check dan probe Media Foundation berhasil. Clippy selesai dengan tiga peringatan.
-- Pengujian native mencakup startup dengan cadangan otomatis 512 MiB dan pencarian Panduan offline. Instalasi pada komputer bersih dan pengujian proyektor fisik masih perlu dilakukan.
-- [Laporan build](BUILD_REPORT.md) mencatat hasil terbaru serta riwayat pengujian sebelumnya.
-
+Lihat [cakupan pengujian perangkat](docs/V1.3.md) dan [laporan build](BUILD_REPORT.md). Uji coba di lokasi perlu mencakup proyektor, layar Panggung, sambungan HP dan pemutaran video selama ibadah.
 
 ## Batasan yang disengaja
 
@@ -185,3 +183,7 @@ Kode aplikasi ditulis untuk proyek Anggur Baru Worship Deck. Media fixture dan s
 - **WEB — World English Bible** adalah **Public Domain**; “World English Bible” adalah merek dagang eBible.org. Ketentuan di `bibles/LICENSE-WEB.txt`. Sumber: https://ebible.org/engwebp/.
 
 Paket data hanya mengubah format VPL menjadi JSON; kata-kata ayat tidak diubah. Aplikasi ini gratis/non-komersial. Jangan menghapus atribusi atau memakai data AYT untuk tujuan komersial.
+
+## Pemulihan Audiens
+
+Jika tujuan Audiens hilang, aplikasi menutup output Audiens tanpa mengganti slide. Preview, navigasi Live, Remote HP yang diizinkan dan Stop Live tetap tersedia. Go Live, VJ dan F7 tidak membuka kembali Audiens. Di panel Live, klik Pulihkan Audiens, pilih layar yang terpisah dari operator dan Panggung, lalu klik Konfirmasi dan tampilkan. Untuk monitor utama, centang Izinkan monitor utama terlebih dahulu. Periksa slide aktif sebelum konfirmasi. Pilihan ini berlaku selama sesi.

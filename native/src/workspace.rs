@@ -594,7 +594,7 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
                 })
                 .clicked()
             {
-                app.audience_open = !app.audience_open;
+                app.request_audience(!app.audience_open);
                 ui.close();
             }
             if ui
@@ -615,7 +615,11 @@ fn draw_chrome(app: &mut NativeApp, ui: &mut Ui) {
                     .color(p.faint),
             );
         });
-        let tools_name = if app.mobile_remote.running() { "Alat · Remote aktif" } else { "Alat" };
+        let tools_name = if app.mobile_remote.running() {
+            "Alat · Remote aktif"
+        } else {
+            "Alat"
+        };
         ui.menu_button(tools_name, |ui| {
             if ui.button("Remote HP (Mobile Hotspot)").clicked() {
                 app.mobile_remote.open = true;
@@ -2629,6 +2633,41 @@ fn draw_live(app: &mut NativeApp, ui: &mut Ui) {
         .show(ui, |ui| draw_live_browser(app, ui));
 }
 
+fn recovery_controls(
+    ui: &mut Ui,
+    r: &mut crate::app::AudienceRecovery,
+    screens: &[worship_core::models::MonitorInfo],
+) -> bool {
+    if !screens.iter().any(|m| Some(&m.key) == r.choice.as_ref()) {
+        r.choice = None;
+        r.primary_ack = false;
+    }
+    if screens.is_empty() {
+        ui.label("Belum ada layar terpisah yang aman.");
+        return false;
+    }
+    for m in screens {
+        if ui
+            .selectable_label(r.choice.as_ref() == Some(&m.key), &m.name)
+            .clicked()
+        {
+            r.choice = Some(m.key.clone());
+            r.primary_ack = false;
+        }
+    }
+    let primary = screens
+        .iter()
+        .any(|m| Some(&m.key) == r.choice.as_ref() && m.is_primary);
+    if primary {
+        ui.checkbox(&mut r.primary_ack, "Izinkan monitor utama");
+    }
+    ui.add_enabled(
+        r.choice.is_some() && (!primary || r.primary_ack),
+        Button::new("Konfirmasi dan tampilkan"),
+    )
+    .clicked()
+}
+
 fn layar_menu(app: &mut NativeApp, ui: &mut Ui) {
     let p = app.theme.operator;
     let audience_monitor = app
@@ -2659,76 +2698,104 @@ fn layar_menu(app: &mut NativeApp, ui: &mut Ui) {
             )
         })
         .unwrap_or_else(|| "—".into());
-    let response = ui.menu_button(RichText::new("Layar ▾").size(11.0), |ui| {
-        ui.set_min_width(250.0);
-        ui.label(
-            RichText::new(format!("AUDIENS · {audience_monitor}"))
-                .small()
-                .color(p.faint),
-        );
-        let mut audience_open = app.audience_open;
-        if ui
-            .checkbox(&mut audience_open, "Tampilkan output (F7)")
-            .changed()
-        {
-            app.audience_open = audience_open;
-        }
-        ui.horizontal(|ui| {
-            if ui
-                .selectable_label(app.audience_fullscreen, "Layar penuh")
-                .clicked()
-            {
-                app.audience_fullscreen = true;
-                app.audience_mode_transition = true;
+    let response = ui.menu_button(
+        RichText::new(if app.recovery.pending {
+            "Pulihkan Audiens"
+        } else {
+            "Layar ▾"
+        })
+        .size(11.0),
+        |ui| {
+            ui.set_min_width(250.0);
+            ui.label(
+                RichText::new(format!("AUDIENS · {audience_monitor}"))
+                    .small()
+                    .color(p.faint),
+            );
+            if app.recovery.pending {
+                ui.label("Pilih tujuan Audiens");
+                let bounds = platform::operator_bounds();
+                let eligible: Vec<_> = app
+                    .monitors
+                    .iter()
+                    .filter(|m| {
+                        Some(m.key.as_str()) != app.reserved_stage()
+                            && bounds
+                                .as_ref()
+                                .is_some_and(|rect| !platform::overlaps_operator(m, rect))
+                    })
+                    .cloned()
+                    .collect();
+                if recovery_controls(ui, &mut app.recovery, &eligible) {
+                    app.confirm_audience();
+                    ui.close();
+                }
+            } else {
+                let mut audience_open = app.audience_open;
+                if ui
+                    .checkbox(&mut audience_open, "Tampilkan output (F7)")
+                    .changed()
+                {
+                    app.request_audience(audience_open);
+                }
             }
+            ui.horizontal(|ui| {
+                if ui
+                    .selectable_label(app.audience_fullscreen, "Layar penuh")
+                    .clicked()
+                {
+                    app.audience_fullscreen = true;
+                    app.audience_mode_transition = true;
+                }
+                if ui
+                    .selectable_label(!app.audience_fullscreen, "Jendela")
+                    .clicked()
+                {
+                    app.audience_fullscreen = false;
+                    app.audience_mode_transition = true;
+                }
+            });
+            ui.separator();
+            ui.label(
+                RichText::new(format!("PANGGUNG · {stage_monitor}"))
+                    .small()
+                    .color(p.faint),
+            );
+            let mut stage_open = app.stage_open;
             if ui
-                .selectable_label(!app.audience_fullscreen, "Jendela")
-                .clicked()
+                .checkbox(&mut stage_open, "Tampilkan monitor (F8)")
+                .changed()
             {
-                app.audience_fullscreen = false;
-                app.audience_mode_transition = true;
+                app.set_stage_open(stage_open);
             }
-        });
-        ui.separator();
-        ui.label(
-            RichText::new(format!("PANGGUNG · {stage_monitor}"))
-                .small()
-                .color(p.faint),
-        );
-        let mut stage_open = app.stage_open;
-        if ui
-            .checkbox(&mut stage_open, "Tampilkan monitor (F8)")
-            .changed()
-        {
-            app.set_stage_open(stage_open);
-        }
-        ui.horizontal(|ui| {
-            if ui
-                .selectable_label(app.stage_fullscreen, "Layar penuh")
-                .clicked()
-            {
-                app.stage_fullscreen = true;
-                app.stage_mode_transition = true;
+            ui.horizontal(|ui| {
+                if ui
+                    .selectable_label(app.stage_fullscreen, "Layar penuh")
+                    .clicked()
+                {
+                    app.stage_fullscreen = true;
+                    app.stage_mode_transition = true;
+                }
+                if ui
+                    .selectable_label(!app.stage_fullscreen, "Jendela")
+                    .clicked()
+                {
+                    app.stage_fullscreen = false;
+                    app.stage_mode_transition = true;
+                }
+            });
+            ui.label(
+                RichText::new("Esc menutup monitor panggung")
+                    .size(10.0)
+                    .color(p.faint),
+            );
+            ui.separator();
+            if ui.button("Pengaturan layar…").clicked() {
+                open_settings(app);
+                ui.close();
             }
-            if ui
-                .selectable_label(!app.stage_fullscreen, "Jendela")
-                .clicked()
-            {
-                app.stage_fullscreen = false;
-                app.stage_mode_transition = true;
-            }
-        });
-        ui.label(
-            RichText::new("Esc menutup monitor panggung")
-                .size(10.0)
-                .color(p.faint),
-        );
-        ui.separator();
-        if ui.button("Pengaturan layar…").clicked() {
-            open_settings(app);
-            ui.close();
-        }
-    });
+        },
+    );
     response
         .response
         .on_hover_text("Tampilkan output dan atur mode layar");
@@ -4058,5 +4125,75 @@ mod tests {
     #[test]
     fn live_dock_starts_on_monitor() {
         assert!(matches!(LiveBrowserTab::default(), LiveBrowserTab::Monitor));
+    }
+}
+
+#[test]
+fn recovery_menu_requires_a_click_on_a_destination_then_confirmation() {
+    exercise_recovery_menu(false);
+    exercise_recovery_menu(true);
+}
+
+#[cfg(test)]
+fn exercise_recovery_menu(primary: bool) {
+    use crate::app::AudienceRecovery;
+    let ctx = egui::Context::default();
+    let mut recovery = AudienceRecovery {
+        pending: true,
+        ..Default::default()
+    };
+    let display = worship_core::models::MonitorInfo {
+        key: "A".into(),
+        name: "Proyektor".into(),
+        width: 1280,
+        height: 720,
+        x: 1280,
+        y: 0,
+        scale_factor: 1.0,
+        is_primary: primary,
+    };
+    let mut frame = |events: Vec<egui::Event>| {
+        let mut confirmed = false;
+        let mut frame_output = ctx.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                confirmed = recovery_controls(ui, &mut recovery, std::slice::from_ref(&display));
+            },
+        );
+        frame_output.textures_delta.clear();
+        confirmed
+    };
+    let click = |y| {
+        let pos = egui::pos2(40.0, y);
+        vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: Default::default(),
+            },
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            },
+        ]
+    };
+    assert!(!frame(vec![]));
+    assert!(!frame(click(30.0)));
+    assert!(!frame(click(9.0)));
+    assert!(!frame(vec![]));
+    if primary {
+        assert!(!frame(click(52.0)));
+        assert!(!frame(click(30.0)));
+        assert!(!frame(vec![]));
+        assert!(frame(click(52.0)));
+    } else {
+        assert!(frame(click(30.0)));
     }
 }

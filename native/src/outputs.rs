@@ -9,10 +9,15 @@ use worship_core::models::MonitorInfo;
 use worship_core::presentation::OutputMode;
 
 pub fn show(app: &mut NativeApp, ctx: &egui::Context) {
-    if app.audience_open {
+    if app.audience_open
+        && !app.recovery.pending
+        && app
+            .monitor_for_key(app.audience_monitor.as_deref())
+            .is_some()
+    {
         show_audience(app, ctx);
     }
-    if app.stage_open {
+    if app.stage_open && app.monitor_for_key(app.stage_monitor.as_deref()).is_some() {
         show_stage(app, ctx);
     }
 }
