@@ -150,8 +150,8 @@ Pilih **Jadwal → Impor jadwal EasyWorship (.ews)…**, pilih berkas, lalu setu
 
 ## Verifikasi v1.0.0
 
-- 141 tes reguler, 5 tes tambahan audio/video Windows dan 1 tes paket Alkitab lulus. Lima tes khusus sumber eksternal dan pembuatan ulang contoh dilewati.
-- Build rilis, pemeriksaan format, cargo check dan probe Media Foundation berhasil. Clippy selesai dengan tiga peringatan.
+- 152 tes reguler (122 `worship_core` + 30 `worship-deck-native`), 5 tes tambahan audio/video Windows dan 1 tes paket Alkitab lulus. Lima tes khusus sumber eksternal dan pembuatan ulang contoh dilewati.
+- Build rilis, pemeriksaan format, cargo check, clippy (0 peringatan), probe Media Foundation, dan uji smoke native (first-run terisolasi, reopen, dan crash recovery) berhasil.
 - Pengujian native mencakup startup dengan cadangan otomatis 512 MiB dan pencarian Panduan offline. Instalasi pada komputer bersih dan pengujian proyektor fisik masih perlu dilakukan.
 - [Laporan build](BUILD_REPORT.md) mencatat hasil terbaru serta riwayat pengujian sebelumnya.
 

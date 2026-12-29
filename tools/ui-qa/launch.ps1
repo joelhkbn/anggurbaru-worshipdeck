@@ -6,8 +6,12 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "lib-window.ps1")
 $exePath = (Resolve-Path -LiteralPath $Exe).Path
 
+if ($SeedFrom -and -not (Test-Path -LiteralPath $SeedFrom)) {
+    throw "Folder seed tidak ditemukan: $SeedFrom"
+}
 if ($Fresh -and (Test-Path -LiteralPath $DataDir)) {
     Remove-Item -LiteralPath $DataDir -Recurse -Force
 }
@@ -29,11 +33,15 @@ while ((Get-Date) -lt $deadline) {
     if ($process.HasExited) {
         throw "Aplikasi keluar saat startup (exit $($process.ExitCode))."
     }
-    if ($process.MainWindowHandle -ne 0) {
+    $hwnd = Get-AbwWindow -Title "Anggur Baru Worship Deck" -ProcessName $process.ProcessName
+    if ($hwnd -ne [IntPtr]::Zero) {
         Start-Sleep -Milliseconds 750
         $process.Refresh()
-        Write-Output ("pid={0} hwnd={1} title=[{2}] data={3}" -f $process.Id, $process.MainWindowHandle, $process.MainWindowTitle, $DataDir)
-        exit 0
+        $hwnd = Get-AbwWindow -Title "Anggur Baru Worship Deck" -ProcessName $process.ProcessName
+        if ($hwnd -ne [IntPtr]::Zero) {
+            Write-Output ("pid={0} hwnd={1} title=[Anggur Baru Worship Deck] data={2}" -f $process.Id, $hwnd, $DataDir)
+            exit 0
+        }
     }
 }
 throw "Jendela aplikasi tidak muncul dalam 25 detik."

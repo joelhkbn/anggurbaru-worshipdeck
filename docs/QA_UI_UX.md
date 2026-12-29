@@ -194,16 +194,16 @@ Isi saat pass dijalankan. Tanggal, build, dan bukti screenshot dicatat.
 
 | ID | Status | Bukti | Catatan |
 |---|---|---|---|
-| APP-01 | TODO | | |
-| APP-02 | TODO | | |
-| APP-03 | TODO | | |
-| LAY-01 | TODO | | |
+| APP-01 | LULUS | `target/qa-shots/app01-clean.png`, log `abw-qa-verify` | Startup bersih dengan `ABW_DATA_DIR` kosong: jendela 1296×839 tampil normal, `library.db` + migrasi 1–2 + backup otomatis terbuat tanpa error |
+| APP-02 | LULUS | log `abw-qa-verify` + `close.ps1` | Reopen data tersimpan berjalan mulus; keluar normal lewat `WM_CLOSE` tanpa sisa proses atau error log |
+| APP-03 | LULUS | `target/qa-shots/lay01-workspace.png`, `Stop-Process -Force` + relaunch | Setelah proses dihentikan paksa, peluncuran ulang memulihkan sesi dan menampilkan toast `Sesi sebelumnya tidak ditutup normal. Jadwal terakhir dipulihkan.` |
+| LAY-01 | LULUS | `target/qa-shots/app01-clean.png`, `target/qa-shots/lay01-workspace.png` | Jadwal, Pustaka, Preview, Live, Monitor Live, dan status bar tampil utuh pada ukuran default di area kerja primer (`320,109..1616,948`) |
 | LAY-02 | TODO | | |
 | LAY-04 | TODO | | |
 | LAY-06 | TODO | | |
-| BIB-01 | LULUS | `83-web-import.png`, `85-web-import2.png`, `88-web-done.png` | AYT dan WEB diimpor lewat dialog file + konfirmasi lisensi; versi muncul dengan atribusi; teks tidak tercampur |
+| BIB-01 | LULUS | `84-web-import.png`, `85-web-import2.png`, `88-web-done.png` | AYT dan WEB diimpor lewat dialog file + konfirmasi lisensi; versi muncul dengan atribusi; teks tidak tercampur |
 | BIB-02 | LULUS | `55-gen18.png`, `66-gen18b.png`, `106-chapter-focus2.png` | `Kejadian 18` → pasal tampil, ayat 1 disorot, status `Terpilih: Kejadian 18:1` + tautan `Seluruh pasal`; pencarian tetap di dock |
-| BIB-03 | LULUS | `03-*`–`05-*` (pass sebelumnya) | `kasih` → lompat ke Kejadian 19, highlight, `1/50`, `• kata kunci disorot` |
+| BIB-03 | LULUS | `25-keyword.png`–`28-match-nav-fixed.png` (pass sebelumnya) | `kasih` → lompat ke Kejadian 19, highlight, `1/50`, `• kata kunci disorot` |
 | BIB-05 | LULUS | `79-no-match.png` | `zzzqqq` → pesan tidak ditemukan, Pratinjau/+Jadwal/Salin nonaktif, pasal terakhir tetap terbaca |
 | BIB-06 | LULUS | `76-cross-chapter.png`, `77-cross-typed.png`, `78-cross-preview.png` | `Yohanes 3:16-4:2` → Preview `Yohanes 3:16-36; 4:1-2` (1/23), satu item |
 | BIB-07 | LULUS | `94-compare-on.png`, `100-compare-fixed.png`, `104-compare-final.png` | Bandingkan AYT/WEB menampilkan referensi sama; blok perbandingan menggulir di dalam body, tidak menutupi dock |
