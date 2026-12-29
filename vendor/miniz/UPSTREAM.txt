@@ -1,0 +1,2 @@
+miniz 3.1.1 (MIT), upstream richgel999/miniz commit d10b03cc73475af673df40f06e5cefd1d5f940d9.
+See LICENSE. miniz_export.h is a local static-library build header.
